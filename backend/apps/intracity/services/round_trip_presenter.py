@@ -44,6 +44,9 @@ def order_payload(order, *, user, detail=False):
     }
     if detail:
         cash = list(order.cash_events.all())
+        pickup_stop = next((stop for stop in stops if stop.sequence == 1), None)
+        driver_user = order.biker.user if order.biker_id else None
+        driver_contact = getattr(driver_user, "contact", None) if driver_user else None
         payload.update({
             "sender_id": order.sender_id,
             "recipient_id": order.recipient_id,
@@ -57,6 +60,18 @@ def order_payload(order, *, user, detail=False):
             "assigned_at": order.assigned_at,
             "completed_at": order.completed_at,
             "exception_reason": order.exception_reason,
+            "comments": order.comments,
+            "is_fast_delivery": order.is_fast_delivery,
+            "can_cancel": (
+                user.id == order.sender.user_id
+                and order.status in {"Pending", "Assigned"}
+                and (pickup_stop is None or pickup_stop.completed_at is None)
+            ),
+            "driver_name": (
+                f"{driver_user.first_name} {driver_user.last_name}".strip()
+                if driver_user else None
+            ),
+            "driver_number": driver_contact.phone_number if driver_contact else None,
             "stops": [stop_payload(stop, user=user) for stop in stops],
         })
     return payload
