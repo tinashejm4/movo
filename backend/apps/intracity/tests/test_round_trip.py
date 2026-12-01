@@ -115,6 +115,36 @@ class RoundTripBackendTests(TestCase):
         self.client.force_authenticate(self.stranger)
         self.assertEqual(self.client.get(reverse("intracity_round_trip_detail", kwargs={"pk": order.pk})).status_code, 404)
 
+    def test_active_feed_is_visible_to_sender_and_recipient_and_excludes_terminal(self):
+        active = self.create_order()
+        self.client.force_authenticate(self.recipient_user)
+        response = self.client.get(reverse("intracity_round_trip_active"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["round_trip_id"] for item in response.data["round_trips"]], [active.pk])
+
+        self.client.force_authenticate(self.stranger)
+        self.assertEqual(self.client.get(reverse("intracity_round_trip_active")).data["round_trips"], [])
+
+        self.client.force_authenticate(self.sender_user)
+        for active_status in ("Assigned", "In Transit", "Exception"):
+            active.status = active_status
+            active.save(update_fields=["status"])
+            response = self.client.get(reverse("intracity_round_trip_active"))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["round_trips"][0]["status"], active_status)
+
+        for terminal_status in ("Completed", "Expired", "Cancelled"):
+            active.status = terminal_status
+            active.save(update_fields=["status"])
+            self.assertEqual(self.client.get(reverse("intracity_round_trip_active")).data["round_trips"], [])
+
+    def test_active_feed_empty_and_requires_authentication(self):
+        response = self.client.get(reverse("intracity_round_trip_active"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {"round_trips": []})
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(reverse("intracity_round_trip_active")).status_code, 401)
+
     def test_create_limits_and_same_city(self):
         data = self.request_data()
         data["parcels"].append({"description": "Second parcel"})

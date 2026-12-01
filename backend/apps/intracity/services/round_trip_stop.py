@@ -48,6 +48,9 @@ def _advance_order(order, stop, assignment, now):
     else:
         order.status = "In Transit"
         order.save(update_fields=["status"])
+    if next_stop is not None:
+        from .current_round_trip_updates import notify_current_round_trip_changed
+        notify_current_round_trip_changed(order=order, reason="round_trip.progressed")
 
 
 @transaction.atomic

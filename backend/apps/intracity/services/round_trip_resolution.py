@@ -116,6 +116,8 @@ def resolve_round_trip(*, order_id, user, data):
         from .package_assignment import assign_pending_packages_safely
         transaction.on_commit(assign_pending_packages_safely)
     order.save()
+    from .current_round_trip_updates import notify_current_round_trip_changed
+    notify_current_round_trip_changed(order=order, reason="round_trip.resolved")
     if outcome == "cancelled":
         ensure_invoice_refund_review(order.invoice)
     return order, None, 200

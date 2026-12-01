@@ -61,6 +61,8 @@ def create_round_trip(*, user, data):
         round_trip=order, amount=price["amount"], is_pay_forward=False,
         exchange_rate=ExchangeRate.objects.last(),
     )
+    from .current_round_trip_updates import notify_current_round_trip_changed
+    notify_current_round_trip_changed(order=order, reason="round_trip.created")
     from .round_trip_dispatch import assign_pending_round_trips_safely
     transaction.on_commit(assign_pending_round_trips_safely)
     return order

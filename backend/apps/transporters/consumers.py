@@ -75,6 +75,14 @@ class BikerOrderConsumer(AsyncWebsocketConsumer):
             )
         )
 
+    async def round_trip_changed(self, event):
+        await self.send(
+            text_data=json.dumps(
+                {"event": "round_trip_changed", "data": event.get("payload", {})},
+                default=str,
+            )
+        )
+
     @database_sync_to_async
     def _get_biker(self, user_id):
         return Biker.objects.filter(user_id=user_id).only("id").first()

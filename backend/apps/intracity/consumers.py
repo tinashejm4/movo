@@ -133,6 +133,17 @@ class PackageAssignmentConsumer(AsyncWebsocketConsumer):
             )
         )
 
+    async def current_round_trips_changed(self, event):
+        """Tell customer screens to refresh their separate round-trip feed."""
+        await self.send(
+            text_data=json.dumps(
+                {
+                    "event": "current_round_trips_changed",
+                    "data": event.get("payload", {}),
+                }
+            )
+        )
+
     async def round_trip_assigned(self, event):
         payload = event.get("payload", {})
         if not await self._can_access_round_trip(payload.get("round_trip_id")):
