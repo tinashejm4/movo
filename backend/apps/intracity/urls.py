@@ -6,6 +6,7 @@ from .views.invoice_views import InvoiceViewSet
 from .views.package_views import PackageViewSet
 from .views.payments_views import PaymentViewSet
 from .views.round_trip_views import RoundTripViewSet
+from .views.operating_hours_views import OperationalDateView, OperationalDaysView
 
 package_create = PackageViewSet.as_view({"post": "create_package"})
 package_detail = PackageViewSet.as_view({"get": "package_detail"})
@@ -50,6 +51,8 @@ round_trip_renew = RoundTripViewSet.as_view({"post": "renew"})
 
 
 urlpatterns = [
+    path("operating-days/", OperationalDaysView.as_view(), name="intracity_operating_days"),
+    path("operating-days/check/", OperationalDateView.as_view(), name="intracity_operating_day_check"),
     path("round-trips/calculate-price/", round_trip_price, name="intracity_round_trip_price"),
     path("round-trips/", round_trip_collection, name="intracity_round_trip_collection"),
     path("round-trips/current/", round_trip_current, name="intracity_round_trip_current"),
