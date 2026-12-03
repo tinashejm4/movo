@@ -85,6 +85,7 @@ INSTALLED_APPS = [
     "apps.bookkeeping.apps.BookkeepingConfig",
     "apps.transporters.apps.TransportersConfig",
     "apps.adminportal.apps.AdminPortalConfig",
+    "apps.app_versioning.apps.AppVersioningConfig",
     "apps.health.apps.HealthConfig",
     "apps.vehicles.apps.VehiclesConfig",
     
