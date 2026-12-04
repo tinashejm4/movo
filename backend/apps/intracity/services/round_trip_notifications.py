@@ -36,6 +36,9 @@ def send_round_trip_sms(phone_number, message):
 
 
 def notify_round_trip(*, order, user_ids, event_type, title, body, suffix=""):
+    from .current_round_trip_updates import notify_current_round_trip_changed
+
+    notify_current_round_trip_changed(order=order, reason=event_type, user_ids=user_ids)
     for user_id in set(user_ids):
         if not user_id:
             continue

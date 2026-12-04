@@ -168,3 +168,11 @@ class RoundTripRenewResponseSerializer(serializers.Serializer):
     status = serializers.CharField()
     is_renewed = serializers.BooleanField()
     pickup_date = serializers.DateField()
+
+
+class RoundTripCurrentResponseSerializer(serializers.Serializer):
+    round_trip = RoundTripDetailSerializer(allow_null=True)
+
+
+class RoundTripActiveResponseSerializer(serializers.Serializer):
+    round_trips = RoundTripListItemSerializer(many=True)

@@ -6,6 +6,7 @@ from .views.invoice_views import InvoiceViewSet
 from .views.package_views import PackageViewSet
 from .views.payments_views import PaymentViewSet
 from .views.round_trip_views import RoundTripViewSet
+from .views.operating_hours_views import OperationalDateView, OperationalDaysView
 
 package_create = PackageViewSet.as_view({"post": "create_package"})
 package_detail = PackageViewSet.as_view({"get": "package_detail"})
@@ -37,6 +38,8 @@ package_images = PackageViewSet.as_view(
 
 round_trip_price = RoundTripViewSet.as_view({"post": "calculate_price"})
 round_trip_collection = RoundTripViewSet.as_view({"post": "create", "get": "list"})
+round_trip_current = RoundTripViewSet.as_view({"get": "current"})
+round_trip_active = RoundTripViewSet.as_view({"get": "active"})
 round_trip_detail = RoundTripViewSet.as_view({"get": "retrieve"})
 round_trip_verify = RoundTripViewSet.as_view({"post": "verify_stop"})
 round_trip_fail = RoundTripViewSet.as_view({"post": "fail_stop"})
@@ -48,8 +51,12 @@ round_trip_renew = RoundTripViewSet.as_view({"post": "renew"})
 
 
 urlpatterns = [
+    path("operating-days/", OperationalDaysView.as_view(), name="intracity_operating_days"),
+    path("operating-days/check/", OperationalDateView.as_view(), name="intracity_operating_day_check"),
     path("round-trips/calculate-price/", round_trip_price, name="intracity_round_trip_price"),
     path("round-trips/", round_trip_collection, name="intracity_round_trip_collection"),
+    path("round-trips/current/", round_trip_current, name="intracity_round_trip_current"),
+    path("round-trips/active/", round_trip_active, name="intracity_round_trip_active"),
     path("round-trips/<int:pk>/", round_trip_detail, name="intracity_round_trip_detail"),
     path("round-trips/<int:pk>/cancel/", round_trip_cancel, name="intracity_round_trip_cancel"),
     path("round-trips/<int:pk>/renew/", round_trip_renew, name="intracity_round_trip_renew"),

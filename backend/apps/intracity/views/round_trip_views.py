@@ -18,7 +18,8 @@ from ..serializers.round_trip_serializers import (
     RoundTripErrorSerializer, RoundTripPODResponseSerializer,
     RoundTripPriceInputSerializer, RoundTripPriceOutputSerializer,
     RoundTripResolveSerializer, RoundTripVerifySerializer,
-    RoundTripRenewResponseSerializer,
+    RoundTripRenewResponseSerializer, RoundTripCurrentResponseSerializer,
+    RoundTripActiveResponseSerializer,
 )
 from ..services.round_trip_access import is_round_trip_staff, visible_round_trips
 from ..services.round_trip_creation import create_round_trip
@@ -45,6 +46,30 @@ def _order_queryset():
 
 class RoundTripViewSet(ViewSet):
     permission_classes = [IsAuthenticated]
+
+    @extend_schema(tags=["intracity/Round Trips"], responses={200: RoundTripCurrentResponseSerializer})
+    def current(self, request):
+        """Return this driver's active round trip, if one is assigned."""
+        order = _order_queryset().filter(
+            biker__user=request.user,
+            status__in=("Assigned", "In Transit", "Exception"),
+        ).order_by("-assigned_at", "-pk").first()
+        if order is None:
+            return Response({"round_trip": None})
+        return Response({
+            "round_trip": order_payload(order, user=request.user, detail=True),
+        })
+
+    @extend_schema(tags=["intracity/Round Trips"], responses={200: RoundTripActiveResponseSerializer})
+    def active(self, request):
+        """Return active round trips where this user is the sender or recipient."""
+        queryset = _order_queryset().filter(
+            Q(sender__user=request.user) | Q(recipient__user=request.user),
+            status__in=("Pending", "Assigned", "In Transit", "Exception"),
+        ).distinct().order_by("-created_at", "-pk")
+        return Response({
+            "round_trips": [order_payload(order, user=request.user) for order in queryset],
+        })
 
     @extend_schema(tags=["intracity/Round Trips"], request=RoundTripPriceInputSerializer,
                    responses={200: RoundTripPriceOutputSerializer,

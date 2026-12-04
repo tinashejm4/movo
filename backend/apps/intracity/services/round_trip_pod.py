@@ -45,4 +45,6 @@ def upload_round_trip_pod(*, order_id, stop_id, user, data):
         stop=stop, assignment=assignment, image=image, upload_id=data["upload_id"],
         sha256=checksum, uploaded_by=user,
     )
+    from .current_round_trip_updates import notify_current_round_trip_changed
+    notify_current_round_trip_changed(order=order, reason="round_trip.pod_uploaded")
     return pod, None, 201
