@@ -59,6 +59,17 @@ def deliver_notification_outbox(self, outbox_id):
         token_query = DeviceToken.objects.filter(user=notification.user, is_active=True)
         if notification.event_type.startswith('shift.'):
             token_query = token_query.filter(app=DeviceToken.App.BIKER)
+        elif notification.event_type == "announcement.published":
+            audience = notification.payload.get("audience")
+            apps = {
+                "customer": [DeviceToken.App.CUSTOMER],
+                "driver": [DeviceToken.App.BIKER],
+                "both": [DeviceToken.App.CUSTOMER, DeviceToken.App.BIKER],
+            }.get(audience, [])
+            token_query = token_query.filter(app__in=apps)
+            platform = notification.payload.get("platform")
+            if platform:
+                token_query = token_query.filter(platform=platform)
         tokens = list(token_query.values_list('token', flat=True))
         if tokens:
             _firebase_app()

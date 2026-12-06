@@ -8,6 +8,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.users.permissions import IsStaff
+from apps.notifications.models import Announcement
+from apps.notifications.services import publish_announcement
 
 from .models import AppRelease, AppVersionPolicy
 from .serializers import (
@@ -104,7 +106,20 @@ class AppReleaseStatusView(APIView):
                 {"status": "A release selected by a version policy cannot be withdrawn. Update the policy first."},
                 status=status.HTTP_409_CONFLICT,
             )
+        was_published = release.status == AppRelease.Status.PUBLISHED
         serializer.save()
+        if not was_published and release.status == AppRelease.Status.PUBLISHED and release.release_notes.strip():
+            announcement, _ = Announcement.objects.get_or_create(
+                release=release,
+                defaults={
+                    "title": f"What's new in {release.version}",
+                    "message": release.release_notes,
+                    "audience": release.app,
+                    "platform": release.platform,
+                    "status": Announcement.Status.DRAFT,
+                },
+            )
+            publish_announcement(announcement, publisher=request.user)
         return Response(AppReleaseSerializer(release).data)
 
 

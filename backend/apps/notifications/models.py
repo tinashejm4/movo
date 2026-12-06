@@ -77,3 +77,40 @@ class NotificationOutbox(models.Model):
     last_error = models.TextField(blank=True)
     delivered_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class Announcement(models.Model):
+    class Audience(models.TextChoices):
+        CUSTOMER = "customer", "Customer"
+        DRIVER = "driver", "Driver"
+        BOTH = "both", "Both apps"
+
+    class Platform(models.TextChoices):
+        ANDROID = "android", "Android"
+        IOS = "ios", "iOS"
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        PUBLISHED = "published", "Published"
+
+    title = models.CharField(max_length=120)
+    message = models.TextField()
+    audience = models.CharField(max_length=16, choices=Audience.choices)
+    platform = models.CharField(max_length=16, choices=Platform.choices, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT)
+    publisher = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="published_announcements")
+    created_at = models.DateTimeField(auto_now_add=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+    release = models.OneToOneField("app_versioning.AppRelease", null=True, blank=True, on_delete=models.SET_NULL, related_name="announcement")
+
+    class Meta:
+        ordering = ("-published_at", "-id")
+
+
+class AnnouncementRead(models.Model):
+    announcement = models.ForeignKey(Announcement, on_delete=models.CASCADE, related_name="read_receipts")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="announcement_reads")
+    read_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("announcement", "user"), name="announcement_user_read_uniq")]

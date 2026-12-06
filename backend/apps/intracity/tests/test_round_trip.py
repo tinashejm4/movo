@@ -115,6 +115,20 @@ class RoundTripBackendTests(TestCase):
         self.client.force_authenticate(self.stranger)
         self.assertEqual(self.client.get(reverse("intracity_round_trip_detail", kwargs={"pk": order.pk})).status_code, 404)
 
+    def test_create_accepts_null_parcel_description(self):
+        data = self.request_data()
+        data["parcels"][0]["description"] = None
+        with patch("apps.intracity.services.round_trip_otp.secrets.randbelow",
+                   side_effect=[123456, 234567, 345678]), \
+             patch("apps.intracity.services.round_trip_dispatch.assign_pending_round_trips_safely"):
+            response = self.client.post(
+                reverse("intracity_round_trip_collection"), data, format="json",
+            )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        order = RoundTripOrder.objects.get(pk=response.data["round_trip_id"])
+        self.assertEqual(order.parcel.description, "")
+
     def test_active_feed_is_visible_to_sender_and_recipient_and_excludes_terminal(self):
         active = self.create_order()
         self.client.force_authenticate(self.recipient_user)
