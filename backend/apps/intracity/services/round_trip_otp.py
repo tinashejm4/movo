@@ -30,7 +30,7 @@ def issue_stop_otp(stop):
         "otp_hash", "otp_encrypted", "otp_issued_at", "otp_used_at", "otp_failures",
     ])
     phone = stop.contact.user.username
-    message = f"Movo {stop.order.slug} stop {stop.sequence} verification code: {code}. Give it only to your assigned driver at handover."
+    message = f"""Movo:  {stop.order.slug} your verification code: {code}. Give it only to your assigned driver at handover. """
     transaction.on_commit(lambda: send_round_trip_sms(phone, message))
 
 

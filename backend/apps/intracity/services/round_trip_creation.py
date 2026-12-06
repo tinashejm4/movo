@@ -45,7 +45,9 @@ def create_round_trip(*, user, data):
         is_fast_delivery=data.get("is_fast_delivery", False),
         comments=data.get("comments", ""),
     )
-    RoundTripParcel.objects.create(order=order, description=data["parcels"][0]["description"])
+    RoundTripParcel.objects.create(
+        order=order, description=data["parcels"][0].get("description") or ""
+    )
     for sequence, kind, area, address, contact_customer in (
         (1, "sender_pickup", pickup_area, data["pickup"]["address"], sender),
         (2, "recipient", recipient_area, recipient_input["address"], recipient),

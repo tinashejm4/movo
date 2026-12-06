@@ -47,6 +47,7 @@ app_urlpatterns = [
     path("api/transporters/", include("apps.transporters.urls")),
     path("api/bookkeeping/", include("apps.bookkeeping.urls")),
     path("api/adminportal/", include("apps.adminportal.urls")),
+    path("api/app-version/", include("apps.app_versioning.public_urls")),
     path("api/health/", include("apps.health.urls")),
     path("api/vehicles/", include("apps.vehicles.urls")),
 ]

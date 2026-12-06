@@ -2,6 +2,7 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.bookkeeping.models import Account, Asset, Expense, ExpenseAccount, GeneralExpense
@@ -85,9 +86,22 @@ class VehicleAssignmentSerializer(serializers.ModelSerializer):
                     release_mileage_record__isnull=False,
                 ).exists()
             )
-            if mileage_km is None and not has_mileage_record and not has_previous_release:
+            has_initial_mileage = (
+                vehicle is not None
+                and MileageRecord.objects.filter(
+                    vehicle=vehicle,
+                    source=MileageRecord.Source.MANUAL,
+                    recorded_at__lte=attrs.get("assigned_at", timezone.now()),
+                ).exists()
+            )
+            if (
+                mileage_km is None
+                and not has_mileage_record
+                and not has_previous_release
+                and not has_initial_mileage
+            ):
                 raise serializers.ValidationError({
-                    "start_mileage_km": "This vehicle has no previous release mileage. Ask fleet staff to record its initial odometer reading."
+                    "start_mileage_km": "This vehicle has no previous release or initial mileage reading. Ask fleet staff to record its odometer reading."
                 })
             if mileage_km is not None and has_mileage_record:
                 raise serializers.ValidationError({
@@ -133,6 +147,15 @@ class VehicleAssignmentSerializer(serializers.ModelSerializer):
                 if previous_release is not None:
                     mileage_km = previous_release.release_mileage_record.odometer_km
                     mileage_recorded_by = previous_release.released_by
+                else:
+                    initial_reading = MileageRecord.objects.filter(
+                        vehicle=validated_data["vehicle"],
+                        source=MileageRecord.Source.MANUAL,
+                        recorded_at__lte=assignment_time,
+                    ).order_by("-recorded_at", "-pk").first()
+                    if initial_reading is not None:
+                        mileage_km = initial_reading.odometer_km
+                        mileage_recorded_by = initial_reading.recorded_by
 
             if mileage_km is not None:
                 mileage = MileageRecord.objects.create(

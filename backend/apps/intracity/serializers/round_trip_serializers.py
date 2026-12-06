@@ -22,7 +22,7 @@ class RoundTripRecipientInputSerializer(RoundTripLocationInputSerializer):
 
 
 class RoundTripParcelInputSerializer(serializers.Serializer):
-    description = serializers.CharField(max_length=500)
+    description = serializers.CharField(max_length=500, required=False, allow_null=True)
 
 
 class RoundTripCollectionInputSerializer(serializers.Serializer):

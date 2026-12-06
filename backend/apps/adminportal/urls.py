@@ -47,6 +47,8 @@ from .views.asset_views import AssetImageContentView, AssetImagesView, AssetsVie
 from .views.driver_shift_views import WeeklyShiftsView, WeeklyShiftDetailView, DriverExceptionsView, DriverExceptionDetailView, DriverShiftReminderView, DriverShiftExceptionOverviewView, DriverShiftCheckView
 from .views.handover_review_views import HandoverReviewListView, HandoverReviewResolveView
 from .views.refund_review_views import RefundReviewListView, RefundReviewResolveView
+from apps.app_versioning.admin_urls import urlpatterns as app_version_admin_urlpatterns
+from apps.notifications.views import AdminAnnouncementListView, AdminAnnouncementPublishView
 
 delivery_metrics = DeliveryPageView.as_view({"get": "delivery_metrics"})
 delivery_order_list = DeliveryPageView.as_view({"get": "delivery_order_list"})
@@ -98,4 +100,10 @@ urlpatterns = [
     path("accounts/<int:account_id>/funds-transfer-reversal/", FundsTransferReversalView.as_view(), name="funds_transfer_reversal_view"),
     path("accounts/<int:account_id>/list-expenses/", ListExpensesView.as_view(), name="list_expenses_view"),
     path("accounts/<int:account_id>/bulk-expenses/", BulkExpensesView.as_view(), name="bulk_expenses_view"),
+]
+
+urlpatterns += app_version_admin_urlpatterns
+urlpatterns += [
+    path("announcements/", AdminAnnouncementListView.as_view(), name="admin_announcements"),
+    path("announcements/<int:announcement_id>/publish/", AdminAnnouncementPublishView.as_view(), name="admin_announcement_publish"),
 ]

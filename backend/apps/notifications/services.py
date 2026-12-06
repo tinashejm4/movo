@@ -1,8 +1,9 @@
 import logging
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 
-from .models import Notification, NotificationOutbox
+from .models import Announcement, DeviceToken, Notification, NotificationOutbox
 
 
 EVENT_COPY = {
@@ -15,6 +16,52 @@ EVENT_COPY = {
 }
 
 logger = logging.getLogger(__name__)
+
+
+@transaction.atomic
+def publish_announcement(announcement, *, publisher=None):
+    """Publish once, persisting audience-matched push outboxes for active devices."""
+    announcement = Announcement.objects.select_for_update().get(pk=announcement.pk)
+    if announcement.status == Announcement.Status.PUBLISHED:
+        return announcement
+    announcement.status = Announcement.Status.PUBLISHED
+    announcement.published_at = announcement.published_at or timezone.now()
+    announcement.publisher = publisher or announcement.publisher
+    announcement.save(update_fields=["status", "published_at", "publisher"])
+
+    app_values = (
+        (DeviceToken.App.CUSTOMER,)
+        if announcement.audience == Announcement.Audience.CUSTOMER
+        else (DeviceToken.App.BIKER,)
+        if announcement.audience == Announcement.Audience.DRIVER
+        else (DeviceToken.App.CUSTOMER, DeviceToken.App.BIKER)
+    )
+    tokens = DeviceToken.objects.filter(is_active=True, app__in=app_values)
+    if announcement.platform:
+        tokens = tokens.filter(platform=announcement.platform)
+    for user_id in tokens.values_list("user_id", flat=True).distinct():
+        key = f"announcement.published:{announcement.pk}:{user_id}"
+        try:
+            with transaction.atomic():
+                if NotificationOutbox.objects.filter(idempotency_key=key).exists():
+                    continue
+                notification = Notification.objects.create(
+                    user_id=user_id,
+                    event_type="announcement.published",
+                    title=announcement.title[:120],
+                    body=announcement.message[:255],
+                    payload={
+                        "type": "announcement.published",
+                        "announcement_id": str(announcement.pk),
+                        "audience": announcement.audience,
+                        "platform": announcement.platform,
+                    },
+                )
+                outbox = NotificationOutbox.objects.create(notification=notification, idempotency_key=key)
+        except IntegrityError:
+            continue
+        transaction.on_commit(lambda outbox_id=outbox.pk: _enqueue(outbox_id))
+    return announcement
 
 
 def queue_package_notification(
