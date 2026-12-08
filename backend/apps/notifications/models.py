@@ -107,6 +107,41 @@ class Announcement(models.Model):
         ordering = ("-published_at", "-id")
 
 
+class AnnouncementSchedule(models.Model):
+    class Status(models.TextChoices):
+        SCHEDULED = "scheduled", "Scheduled"
+        ACTIVE = "active", "Active"
+        PAUSED = "paused", "Paused"
+        COMPLETED = "completed", "Completed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    announcement = models.OneToOneField(
+        Announcement,
+        on_delete=models.CASCADE,
+        related_name="recurring_schedule",
+    )
+    interval_days = models.PositiveSmallIntegerField()
+    starts_at = models.DateTimeField()
+    end_date = models.DateField()
+    next_send_at = models.DateTimeField()
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.SCHEDULED,
+    )
+    sent_count = models.PositiveIntegerField(default=0)
+    last_sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("next_send_at", "id")
+        indexes = [models.Index(fields=("status", "next_send_at"), name="notif_sched_status_next_idx")]
+
+    def __str__(self):
+        return f"Recurring schedule for announcement {self.announcement_id}"
+
+
 class AnnouncementRead(models.Model):
     announcement = models.ForeignKey(Announcement, on_delete=models.CASCADE, related_name="read_receipts")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="announcement_reads")

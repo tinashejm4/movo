@@ -1,23 +1,64 @@
 from django.db.models import Q
-from drf_spectacular.utils import extend_schema
+from django.db import IntegrityError, transaction
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
+from rest_framework import serializers
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from rest_framework.exceptions import ValidationError
-from django.shortcuts import get_object_or_404
 from apps.users.permissions import IsStaff
 
-from .models import Announcement, AnnouncementRead, DeviceToken
-from .serializers import AnnouncementDraftSerializer, AnnouncementSerializer, DeviceTokenDeactivationSerializer, DeviceTokenRegistrationSerializer
+from .models import Announcement, AnnouncementRead, AnnouncementSchedule, DeviceToken
+from .serializers import (
+    AnnouncementDraftSerializer,
+    AnnouncementScheduleCreateSerializer,
+    AnnouncementScheduleSerializer,
+    AnnouncementSerializer,
+    DeviceTokenDeactivationSerializer,
+    DeviceTokenRegistrationSerializer,
+)
 from .services import publish_announcement
+
+
+ANNOUNCEMENT_QUERY_PARAMETERS = [
+    OpenApiParameter(
+        name="app",
+        type=str,
+        location=OpenApiParameter.QUERY,
+        enum=["customer", "driver"],
+        required=True,
+        description="App audience to return. Announcements for both apps are included.",
+    ),
+    OpenApiParameter(
+        name="platform",
+        type=str,
+        location=OpenApiParameter.QUERY,
+        enum=["android", "ios"],
+        required=False,
+        description="Optional platform filter. Platform-independent announcements are included.",
+    ),
+]
 
 
 class DeviceTokenView(APIView):
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(tags=["Notifications"], request=DeviceTokenRegistrationSerializer)
+    @extend_schema(
+        tags=["Notifications"],
+        request=DeviceTokenRegistrationSerializer,
+        responses={
+            200: inline_serializer(
+                name="DeviceTokenRegistrationResponse",
+                fields={"message": serializers.CharField()},
+            ),
+            400: OpenApiResponse(description="Invalid device token, app, or platform."),
+        },
+        description="Register or refresh the authenticated user's push token for an app and platform.",
+    )
     def post(self, request):
         serializer = DeviceTokenRegistrationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -34,7 +75,15 @@ class DeviceTokenView(APIView):
         )
         return Response({"message": "Device registered"})
 
-    @extend_schema(tags=["Notifications"], request=DeviceTokenDeactivationSerializer)
+    @extend_schema(
+        tags=["Notifications"],
+        request=DeviceTokenDeactivationSerializer,
+        responses={
+            204: OpenApiResponse(description="Device token deactivated."),
+            400: OpenApiResponse(description="Invalid device token."),
+        },
+        description="Deactivate a push token belonging to the authenticated user.",
+    )
     def delete(self, request):
         serializer = DeviceTokenDeactivationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -61,6 +110,20 @@ def _announcement_scope(request, *, staff=False):
 class AnnouncementFeedView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        tags=["Notifications"],
+        parameters=ANNOUNCEMENT_QUERY_PARAMETERS,
+        responses={
+            200: inline_serializer(
+                name="AnnouncementFeedResponse",
+                fields={
+                    "results": AnnouncementSerializer(many=True),
+                    "unread_count": serializers.IntegerField(),
+                },
+            ),
+            400: OpenApiResponse(description="Invalid or missing app/platform query parameter."),
+        },
+    )
     def get(self, request):
         announcements = list(_announcement_scope(request).select_related("publisher"))
         unread = AnnouncementRead.objects.filter(user=request.user, announcement__in=announcements).values_list("announcement_id", flat=True)
@@ -72,6 +135,17 @@ class AnnouncementFeedView(APIView):
 class AnnouncementUnreadCountView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        tags=["Notifications"],
+        parameters=ANNOUNCEMENT_QUERY_PARAMETERS,
+        responses={
+            200: inline_serializer(
+                name="AnnouncementUnreadCountResponse",
+                fields={"unread_count": serializers.IntegerField()},
+            ),
+            400: OpenApiResponse(description="Invalid or missing app/platform query parameter."),
+        },
+    )
     def get(self, request):
         announcements = _announcement_scope(request)
         total = announcements.count()
@@ -82,6 +156,19 @@ class AnnouncementUnreadCountView(APIView):
 class AnnouncementReadView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        tags=["Notifications"],
+        parameters=ANNOUNCEMENT_QUERY_PARAMETERS,
+        responses={
+            200: inline_serializer(
+                name="AnnouncementReadResponse",
+                fields={"id": serializers.IntegerField(), "is_read": serializers.BooleanField()},
+            ),
+            400: OpenApiResponse(description="Invalid or missing app/platform query parameter."),
+            404: OpenApiResponse(description="No published announcement matches this ID and app/platform."),
+        },
+        description="Mark a published announcement as read for the authenticated user.",
+    )
     def post(self, request, announcement_id):
         announcement = get_object_or_404(_announcement_scope(request), pk=announcement_id)
         AnnouncementRead.objects.get_or_create(announcement=announcement, user=request.user)
@@ -91,6 +178,18 @@ class AnnouncementReadView(APIView):
 class AdminAnnouncementListView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
 
+    @extend_schema(
+        tags=["Admin/Notifications"],
+        parameters=[
+            OpenApiParameter("audience", str, OpenApiParameter.QUERY, enum=["customer", "driver", "both"]),
+            OpenApiParameter("platform", str, OpenApiParameter.QUERY, enum=["android", "ios"]),
+        ],
+        responses={
+            200: AnnouncementSerializer(many=True),
+            400: OpenApiResponse(description="Invalid audience or platform filter."),
+        },
+        description="List announcements for staff, optionally filtered by audience and platform.",
+    )
     def get(self, request):
         queryset = Announcement.objects.select_related("publisher", "release")
         audience = request.query_params.get("audience")
@@ -105,6 +204,15 @@ class AdminAnnouncementListView(APIView):
             queryset = queryset.filter(platform=platform)
         return Response(AnnouncementSerializer(queryset, many=True, context={"request": request}).data)
 
+    @extend_schema(
+        tags=["Admin/Notifications"],
+        request=AnnouncementDraftSerializer,
+        responses={
+            201: AnnouncementSerializer,
+            400: OpenApiResponse(description="Invalid announcement data."),
+        },
+        description="Create an announcement draft. Publishing is a separate explicit action.",
+    )
     def post(self, request):
         serializer = AnnouncementDraftSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -115,7 +223,136 @@ class AdminAnnouncementListView(APIView):
 class AdminAnnouncementPublishView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
 
+    @extend_schema(
+        tags=["Admin/Notifications"],
+        request=None,
+        responses={
+            200: AnnouncementSerializer,
+            404: OpenApiResponse(description="Announcement not found."),
+        },
+        description="Publish a draft and queue push notifications for matching active devices. Repeated calls do not duplicate delivery records.",
+    )
     def post(self, request, announcement_id):
         announcement = get_object_or_404(Announcement, pk=announcement_id)
+        if (
+            hasattr(announcement, "recurring_schedule")
+            and announcement.recurring_schedule.status
+            in {
+                AnnouncementSchedule.Status.SCHEDULED,
+                AnnouncementSchedule.Status.ACTIVE,
+                AnnouncementSchedule.Status.PAUSED,
+            }
+        ):
+            return Response(
+                {"detail": "Cancel the recurring schedule before publishing this announcement immediately."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         announcement.publisher = request.user
         return Response(AnnouncementSerializer(publish_announcement(announcement, publisher=request.user), context={"request": request}).data)
+
+
+class AdminAnnouncementScheduleListView(APIView):
+    permission_classes = [IsAuthenticated, IsStaff]
+
+    @extend_schema(
+        tags=["Admin/Notifications"],
+        responses={200: AnnouncementScheduleSerializer(many=True)},
+        description="List recurring announcement schedules, including paused and completed schedules.",
+    )
+    def get(self, request):
+        schedules = AnnouncementSchedule.objects.select_related("announcement").all()
+        return Response(AnnouncementScheduleSerializer(schedules, many=True).data)
+
+
+class AdminAnnouncementScheduleCreateView(APIView):
+    permission_classes = [IsAuthenticated, IsStaff]
+
+    @extend_schema(
+        tags=["Admin/Notifications"],
+        request=AnnouncementScheduleCreateSerializer,
+        responses={
+            201: AnnouncementScheduleSerializer,
+            400: OpenApiResponse(description="Announcement is not a draft, already has a schedule, or schedule values are invalid."),
+            404: OpenApiResponse(description="Announcement not found."),
+        },
+        description="Schedule a draft announcement to publish and push at the configured start time, repeating every N days through the end date.",
+    )
+    def post(self, request, announcement_id):
+        announcement = get_object_or_404(Announcement, pk=announcement_id)
+        if announcement.status != Announcement.Status.DRAFT:
+            return Response(
+                {"detail": "Only draft announcements can be scheduled."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        serializer = AnnouncementScheduleCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            with transaction.atomic():
+                if AnnouncementSchedule.objects.filter(announcement=announcement).exists():
+                    return Response(
+                        {"detail": "This announcement already has a recurring schedule."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                schedule = serializer.save(
+                    announcement=announcement,
+                    next_send_at=serializer.validated_data["starts_at"],
+                )
+                announcement.publisher = request.user
+                announcement.save(update_fields=["publisher"])
+        except IntegrityError:
+            return Response(
+                {"detail": "This announcement already has a recurring schedule."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(AnnouncementScheduleSerializer(schedule).data, status=status.HTTP_201_CREATED)
+
+
+def _change_announcement_schedule_status(schedule_id, action):
+    with transaction.atomic():
+        schedule = get_object_or_404(
+            AnnouncementSchedule.objects.select_for_update(), pk=schedule_id
+        )
+        if action == "pause":
+            if schedule.status in {AnnouncementSchedule.Status.SCHEDULED, AnnouncementSchedule.Status.ACTIVE}:
+                schedule.status = AnnouncementSchedule.Status.PAUSED
+                schedule.save(update_fields=["status", "updated_at"])
+            elif schedule.status != AnnouncementSchedule.Status.PAUSED:
+                return Response({"detail": "Only a pending or active schedule can be paused."}, status=status.HTTP_400_BAD_REQUEST)
+        elif action == "resume":
+            if schedule.status != AnnouncementSchedule.Status.PAUSED:
+                return Response({"detail": "Only a paused schedule can be resumed."}, status=status.HTTP_400_BAD_REQUEST)
+            schedule.status = (
+                AnnouncementSchedule.Status.ACTIVE
+                if schedule.sent_count
+                else AnnouncementSchedule.Status.SCHEDULED
+            )
+            schedule.save(update_fields=["status", "updated_at"])
+        elif action == "cancel":
+            if schedule.status != AnnouncementSchedule.Status.CANCELLED:
+                schedule.status = AnnouncementSchedule.Status.CANCELLED
+                schedule.save(update_fields=["status", "updated_at"])
+    return Response(AnnouncementScheduleSerializer(schedule).data)
+
+
+class AdminAnnouncementSchedulePauseView(APIView):
+    permission_classes = [IsAuthenticated, IsStaff]
+
+    @extend_schema(tags=["Admin/Notifications"], request=None, responses={200: AnnouncementScheduleSerializer, 400: OpenApiResponse(description="Schedule cannot be paused."), 404: OpenApiResponse(description="Schedule not found.")})
+    def post(self, request, schedule_id):
+        return _change_announcement_schedule_status(schedule_id, "pause")
+
+
+class AdminAnnouncementScheduleResumeView(APIView):
+    permission_classes = [IsAuthenticated, IsStaff]
+
+    @extend_schema(tags=["Admin/Notifications"], request=None, responses={200: AnnouncementScheduleSerializer, 400: OpenApiResponse(description="Schedule is not paused."), 404: OpenApiResponse(description="Schedule not found.")})
+    def post(self, request, schedule_id):
+        return _change_announcement_schedule_status(schedule_id, "resume")
+
+
+class AdminAnnouncementScheduleCancelView(APIView):
+    permission_classes = [IsAuthenticated, IsStaff]
+
+    @extend_schema(tags=["Admin/Notifications"], request=None, responses={200: AnnouncementScheduleSerializer, 404: OpenApiResponse(description="Schedule not found.")})
+    def post(self, request, schedule_id):
+        return _change_announcement_schedule_status(schedule_id, "cancel")

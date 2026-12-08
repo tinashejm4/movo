@@ -1,9 +1,10 @@
 import logging
+from datetime import timedelta
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from .models import Announcement, DeviceToken, Notification, NotificationOutbox
+from .models import Announcement, AnnouncementSchedule, DeviceToken, Notification, NotificationOutbox
 
 
 EVENT_COPY = {
@@ -18,29 +19,26 @@ EVENT_COPY = {
 logger = logging.getLogger(__name__)
 
 
-@transaction.atomic
-def publish_announcement(announcement, *, publisher=None):
-    """Publish once, persisting audience-matched push outboxes for active devices."""
-    announcement = Announcement.objects.select_for_update().get(pk=announcement.pk)
-    if announcement.status == Announcement.Status.PUBLISHED:
-        return announcement
-    announcement.status = Announcement.Status.PUBLISHED
-    announcement.published_at = announcement.published_at or timezone.now()
-    announcement.publisher = publisher or announcement.publisher
-    announcement.save(update_fields=["status", "published_at", "publisher"])
-
-    app_values = (
+def _announcement_device_apps(announcement):
+    return (
         (DeviceToken.App.CUSTOMER,)
         if announcement.audience == Announcement.Audience.CUSTOMER
         else (DeviceToken.App.BIKER,)
         if announcement.audience == Announcement.Audience.DRIVER
         else (DeviceToken.App.CUSTOMER, DeviceToken.App.BIKER)
     )
-    tokens = DeviceToken.objects.filter(is_active=True, app__in=app_values)
+
+
+def _queue_announcement_occurrence(announcement, *, occurrence_key):
+    tokens = DeviceToken.objects.filter(
+        is_active=True,
+        app__in=_announcement_device_apps(announcement),
+    )
     if announcement.platform:
         tokens = tokens.filter(platform=announcement.platform)
+
     for user_id in tokens.values_list("user_id", flat=True).distinct():
-        key = f"announcement.published:{announcement.pk}:{user_id}"
+        key = f"{occurrence_key}:{user_id}"
         try:
             with transaction.atomic():
                 if NotificationOutbox.objects.filter(idempotency_key=key).exists():
@@ -57,11 +55,116 @@ def publish_announcement(announcement, *, publisher=None):
                         "platform": announcement.platform,
                     },
                 )
-                outbox = NotificationOutbox.objects.create(notification=notification, idempotency_key=key)
+                outbox = NotificationOutbox.objects.create(
+                    notification=notification,
+                    idempotency_key=key,
+                )
         except IntegrityError:
             continue
         transaction.on_commit(lambda outbox_id=outbox.pk: _enqueue(outbox_id))
+
+
+@transaction.atomic
+def publish_announcement(announcement, *, publisher=None):
+    """Publish once, persisting audience-matched push outboxes for active devices."""
+    announcement = Announcement.objects.select_for_update().get(pk=announcement.pk)
+    if announcement.status == Announcement.Status.PUBLISHED:
+        return announcement
+    announcement.status = Announcement.Status.PUBLISHED
+    announcement.published_at = announcement.published_at or timezone.now()
+    announcement.publisher = publisher or announcement.publisher
+    announcement.save(update_fields=["status", "published_at", "publisher"])
+
+    _queue_announcement_occurrence(
+        announcement,
+        occurrence_key=f"announcement.published:{announcement.pk}",
+    )
     return announcement
+
+
+def _process_announcement_schedule(schedule_id):
+    with transaction.atomic():
+        try:
+            schedule = (
+                AnnouncementSchedule.objects.select_for_update()
+                .select_related("announcement")
+                .get(pk=schedule_id)
+            )
+        except AnnouncementSchedule.DoesNotExist:
+            return False
+        if schedule.status not in {
+            AnnouncementSchedule.Status.SCHEDULED,
+            AnnouncementSchedule.Status.ACTIVE,
+        }:
+            return False
+
+        now = timezone.now()
+        if timezone.localdate(now) > schedule.end_date:
+            schedule.status = AnnouncementSchedule.Status.COMPLETED
+            schedule.save(update_fields=["status", "updated_at"])
+            return False
+        if schedule.next_send_at > now:
+            return False
+        if timezone.localdate(schedule.next_send_at) > schedule.end_date:
+            schedule.status = AnnouncementSchedule.Status.COMPLETED
+            schedule.save(update_fields=["status", "updated_at"])
+            return False
+
+        occurrence_at = schedule.next_send_at
+        announcement = schedule.announcement
+        if announcement.status != Announcement.Status.PUBLISHED:
+            announcement.status = Announcement.Status.PUBLISHED
+            announcement.published_at = now
+            announcement.save(update_fields=["status", "published_at"])
+
+        occurrence_stamp = int(occurrence_at.timestamp())
+        _queue_announcement_occurrence(
+            announcement,
+            occurrence_key=f"announcement.schedule:{schedule.pk}:{occurrence_stamp}",
+        )
+        schedule.sent_count += 1
+        schedule.last_sent_at = now
+        next_send_at = occurrence_at + timedelta(days=schedule.interval_days)
+        while next_send_at <= now:
+            next_send_at += timedelta(days=schedule.interval_days)
+        schedule.next_send_at = next_send_at
+        if timezone.localdate(next_send_at) > schedule.end_date:
+            schedule.status = AnnouncementSchedule.Status.COMPLETED
+        else:
+            schedule.status = AnnouncementSchedule.Status.ACTIVE
+        schedule.save(
+            update_fields=(
+                "sent_count", "last_sent_at", "next_send_at", "status", "updated_at"
+            )
+        )
+        return True
+
+
+def process_due_announcement_schedules(*, limit=100):
+    """Queue due recurring pushes once and advance each schedule atomically.
+
+    If the worker was offline for multiple intervals, send one current
+    occurrence and skip the missed intervals instead of delivering a burst.
+    """
+    schedule_ids = list(
+        AnnouncementSchedule.objects.filter(
+            status__in=(
+                AnnouncementSchedule.Status.SCHEDULED,
+                AnnouncementSchedule.Status.ACTIVE,
+            ),
+            next_send_at__lte=timezone.now(),
+        )
+        .order_by("next_send_at", "id")
+        .values_list("id", flat=True)[:limit]
+    )
+    processed = 0
+    for schedule_id in schedule_ids:
+        try:
+            if _process_announcement_schedule(schedule_id):
+                processed += 1
+        except Exception:
+            logger.exception("Could not process announcement schedule=%s", schedule_id)
+    return processed
 
 
 def queue_package_notification(

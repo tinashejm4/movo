@@ -8,8 +8,14 @@ from django.utils import timezone
 from firebase_admin import credentials, initialize_app, messaging
 
 from .models import DeviceToken, NotificationOutbox
+from .services import process_due_announcement_schedules
 
 logger = logging.getLogger(__name__)
+
+
+@shared_task
+def process_due_announcement_schedules_task():
+    return process_due_announcement_schedules()
 
 
 def _firebase_app():
