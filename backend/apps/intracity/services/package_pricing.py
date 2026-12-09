@@ -71,8 +71,9 @@ def calculate_package_price(from_suburb_id,to_suburb_id,city_id,is_fast_delivery
         .filter(status="Pending").count()
     )
 
+#collection distance is not charged for now
     amount = float(price.base_price) + (
-        float(price.rate_per_km) * (transit_distance + collection_distance)
+        float(price.rate_per_km) * (transit_distance + collection_distance*0)
     ) + (pending_packages_count / 10)
 
     if fast_delivery:

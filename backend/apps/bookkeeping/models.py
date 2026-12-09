@@ -47,6 +47,7 @@ class Account(models.Model):
             else Decimal("0.00")
         )
 
+
 class LedgerEntry(models.Model):
     CREDIT = "credit"
     DEBIT = "debit"
@@ -120,6 +121,7 @@ class LedgerEntry(models.Model):
 
         super().save(*args, **kwargs)
 
+
 class IntracitySale(models.Model):
     ledger_entry = models.OneToOneField(
         LedgerEntry,
@@ -163,6 +165,7 @@ class IntracitySale(models.Model):
 
         super().save(*args, **kwargs)
 
+
 class Asset(models.Model):
     ASSET_TYPES = [
         ('vehicle', 'Vehicle'),
@@ -181,6 +184,7 @@ class Asset(models.Model):
     def __str__(self):
         return f"{self.name}"
 
+
 class AssetImage(models.Model):
     asset = models.ForeignKey(Asset, on_delete=models.CASCADE, related_name='images')
     image = models.ImageField(upload_to='asset_images/')
@@ -192,11 +196,13 @@ class AssetImage(models.Model):
 
 class ExpenseAccount(models.Model):
     name = models.CharField(max_length = 50)
+    is_variable = models.BooleanField(default=False)
     description = models.TextField(blank = True, null = True)
     added_at = models.DateField(auto_now_add = True)
 
     def __str__(self):
         return f"{self.name} - {self.description}"
+
 
 class Expense(models.Model):
     ledger_entry = models.OneToOneField(
@@ -248,6 +254,7 @@ class Expense(models.Model):
             self.ledger_entry.refresh_from_db(fields=["running_balance"])
         super().save(*args, **kwargs)
 
+
 class Receipt(models.Model):
     expense = models.OneToOneField(Expense, on_delete = models.SET_NULL, null = True)
     image = models.ImageField(upload_to = 'receipts/')
@@ -255,6 +262,7 @@ class Receipt(models.Model):
 
     def __str__(self):
         return f"Receipt for Expense {self.expense}"
+
 
 class GeneralExpense(models.Model):
     expense = models.OneToOneField(Expense, on_delete=models.CASCADE)
@@ -264,6 +272,7 @@ class GeneralExpense(models.Model):
     def __str__(self):
         return f"General Expense {self.expense}"
 
+
 class CapitalExpense(models.Model):
     asset = models.ForeignKey(Asset, on_delete=models.CASCADE, related_name='capital_expenses')
     expense = models.OneToOneField(Expense, on_delete=models.SET_NULL, null = True)
@@ -272,6 +281,7 @@ class CapitalExpense(models.Model):
 
     def __str__(self):
         return f"Capital Expense {self.expense if self.expense else 'N/A'}"
+
 
 class FundsTransfer(models.Model):
     from_account_ledger_entry = models.OneToOneField(
@@ -370,7 +380,8 @@ class FundsTransfer(models.Model):
             )
 
         super().save(*args, **kwargs)
-    
+
+
 class Charge(models.Model): 
     ledger_entry = models.OneToOneField(
         LedgerEntry, on_delete=models.CASCADE, null=True, blank=True
@@ -416,6 +427,7 @@ class Charge(models.Model):
     def __str__(self):
         return f"Charge of ${self.amount:0.2f} for {self.account}"
 
+
 class ExchangeRate(models.Model):
     base_currency = models.CharField(max_length=3, default = "USD")
     target_currency = models.CharField(max_length=3, default = "ZWL")
@@ -424,3 +436,14 @@ class ExchangeRate(models.Model):
 
     def __str__(self):
         return f"Exchange rate from {self.base_currency} to {self.target_currency}: {self.rate}"
+
+
+class VAT(models.Model):
+    rate = models.DecimalField(max_digits=5, decimal_places=5)
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True)
+
+    def __str__(self):
+        if self.effective_to:
+            return f"VAT {self.rate}% effective from {self.effective_from} to {self.effective_to}"
+        return f"VAT {self.rate}% effective from {self.effective_from}"

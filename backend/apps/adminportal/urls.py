@@ -41,7 +41,9 @@ from apps.adminportal.views.accounts_views import (
     ExpenseClassView,
     CreateChargeView
 )
+from .views.finance_reports_views import ExpenseReportView, RevenueReportView, ProfitReportView, ZimraReturnView
 
+from .views.finance_metrics_views import FinanceMetricsView
 from .views.delivery_order_views import DeliveryPageView
 from .views.asset_views import AssetImageContentView, AssetImagesView, AssetsView
 from .views.driver_shift_views import WeeklyShiftsView, WeeklyShiftDetailView, DriverExceptionsView, DriverExceptionDetailView, DriverShiftReminderView, DriverShiftExceptionOverviewView, DriverShiftCheckView
@@ -84,6 +86,8 @@ urlpatterns = [
     path("customers-metrics/", CustomersMetricsView.as_view(), name="customers_metrics_view"),
     path("customers/", CustomersListView.as_view(), name="customers_list_view"),
     path("customers/<int:pk>/", CustomersDetailView.as_view(), name="customers_detail_view"),
+    #Accounting Page ------------------------------------------------------------------------------
+    
     path("accounts/", AccountsListView.as_view(), name="accounts_list_view"),
     path("assets/", AssetsView.as_view(), name="admin_assets"),
     path("assets/<int:asset_id>/images/", AssetImagesView.as_view(), name="admin_asset_images"),
@@ -100,6 +104,12 @@ urlpatterns = [
     path("accounts/<int:account_id>/funds-transfer-reversal/", FundsTransferReversalView.as_view(), name="funds_transfer_reversal_view"),
     path("accounts/<int:account_id>/list-expenses/", ListExpensesView.as_view(), name="list_expenses_view"),
     path("accounts/<int:account_id>/bulk-expenses/", BulkExpensesView.as_view(), name="bulk_expenses_view"),
+    path("accounts/finance-metrics/", FinanceMetricsView.as_view(), name="finance_metrics_view"),
+    path("accounts/expense-report/", ExpenseReportView.as_view(), name="expense_report_view"),
+    path("accounts/revenue-report/", RevenueReportView.as_view(), name="revenue_report_view"),
+    path("accounts/profit-report/", ProfitReportView.as_view(), name="profit_report_view"),
+    path("accounts/zimra-return/", ZimraReturnView.as_view(), name="zimra_return_view"),
+
 ]
 
 urlpatterns += app_version_admin_urlpatterns

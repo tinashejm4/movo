@@ -76,6 +76,7 @@ class PackageAssignment(models.Model):
     pickup_salt = models.CharField(max_length=32, default=new_salt_hex)
     dropoff_salt = models.CharField(max_length=32, default=new_salt_hex)
 
+
 class PackageStatus(models.Model):
     status_choices = [
         ("Pending", "Pending"),
@@ -93,6 +94,7 @@ class PackageStatus(models.Model):
 
     def __str__(self):
         return f"{self.status} - {self.package.slug}"
+
 
 class PackageImage(models.Model):
     package = models.ForeignKey(Package, on_delete=models.CASCADE, related_name="images")
@@ -127,6 +129,7 @@ class HandoverAttempt(models.Model):
     resolved_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
     resolution_reason = models.TextField(blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
+
 
 class Invoice(models.Model):
     payment_methods = [
@@ -370,3 +373,4 @@ class RoundTripResolution(models.Model):
     item_returned_to_sender = models.BooleanField(default=False)
     resolved_by = models.ForeignKey(User, on_delete=models.PROTECT)
     resolved_at = models.DateTimeField(auto_now_add=True)
+

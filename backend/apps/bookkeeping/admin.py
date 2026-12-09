@@ -1,6 +1,6 @@
 from django.contrib import admin
 from .models import (Account, IntracitySale, ExpenseAccount, Expense, FundsTransfer, Charge, ExchangeRate, LedgerEntry,
-                     Receipt, Asset, AssetImage, CapitalExpense)
+                     Receipt, Asset, AssetImage, CapitalExpense, VAT)
 
 
 admin.site.register([Account, 
@@ -14,6 +14,7 @@ admin.site.register([Account,
                      Receipt,
                      Asset,
                      AssetImage,
-                     CapitalExpense
+                     CapitalExpense,
+                     VAT
                      ])
 

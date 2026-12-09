@@ -18,6 +18,7 @@ from django.db.models import Q
 from django.utils import timezone
 from apps.users.utils import is_valid_zimbabwean_number,normalize_zimbabwean_number
 
+
 class AccountsListView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
 
@@ -40,6 +41,7 @@ class AccountsListView(APIView):
                 "accounts_count": context["accounts_count"]
             },
             status=status.HTTP_200_OK)
+
 
 class AccountTransactionsView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
@@ -85,10 +87,12 @@ class AccountTransactionsView(APIView):
             context,
             status=status.HTTP_200_OK)
 
+
 class ExpenseClassView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
 
     def get(self, request):
+        
         expense_classes = ExpenseAccount.objects.all()
         context = {
             "expense_classes": [{
@@ -165,6 +169,7 @@ class CreateExpenseView(APIView):
             "expense_id": expense.id
         }
         return Response(context, status=status.HTTP_200_OK)
+
 
 class BulkExpensesView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
@@ -243,6 +248,7 @@ class BulkExpensesView(APIView):
             return Response({"error": "An expense ID was already imported or a database constraint failed. No expenses were added."}, status=status.HTTP_409_CONFLICT)
         return Response({"imported": len(parsed)}, status=status.HTTP_201_CREATED)
 
+#paginate this
 class ListExpensesView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
 
@@ -265,6 +271,14 @@ class ListExpensesView(APIView):
         ).order_by("-actual_date", "-id")
         if start_date and end_date:
             expenses = expenses.filter(actual_date__date__range=[start_date, end_date])
+
+        page = int(request.query_params.get("page", 1))
+        page_size = int(request.query_params.get("page_size", 10))
+        total = expenses.count()
+        start = (page - 1) * page_size
+        end = start + page_size
+        expenses = expenses[start:end]
+
         expenses_data = [{
             "id": expense.id,
             "account": expense.account.name if expense.account else None,
@@ -277,7 +291,8 @@ class ListExpensesView(APIView):
             "added_at": expense.added_at,
             "actual_date": expense.actual_date,
         } for expense in expenses]
-        return Response({"expenses": expenses_data}, status=status.HTTP_200_OK)
+        return Response({"expenses": expenses_data, "page": page, "page_size": page_size, "total": total}, status=status.HTTP_200_OK)
+
 
 class CreateChargeView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
@@ -300,6 +315,7 @@ class CreateChargeView(APIView):
             "charge_id": charge.id
         }
         return Response(context, status=status.HTTP_200_OK)
+
 
 class CreateFundsTransferView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
@@ -335,6 +351,7 @@ class CreateFundsTransferView(APIView):
         }
         return Response(context, status=status.HTTP_200_OK)
 
+
 class ReceiptImageView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
     def post(self, request, account_id):
@@ -351,6 +368,7 @@ class ReceiptImageView(APIView):
             }
         
         return Response(context, status=status.HTTP_200_OK)
+
 
 class ExpenseReceiptView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
@@ -406,6 +424,7 @@ class ExpenseReceiptView(APIView):
             Receipt.objects.create(expense=expense, image=image)
         return Response({"success": "Receipt uploaded successfully."}, status=status.HTTP_201_CREATED)
 
+
 class ExpenseReversalView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
     def post(self, request, account_id):
@@ -439,6 +458,7 @@ class ExpenseReversalView(APIView):
             expense.save(update_fields=["is_reversed", "reversed_at", "reversed_by", "reason_for_reversal"])
         return Response({"success": "Expense reversed successfully"}, status=status.HTTP_200_OK)
 
+
 class ChargeReversalView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
     def post(self, request):
@@ -456,6 +476,7 @@ class ChargeReversalView(APIView):
 
         charge.reverse(user, reason)
         return Response({"success": "Charge reversed successfully"}, status=status.HTTP_200_OK)
+
 
 class FundsTransferReversalView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
