@@ -50,7 +50,15 @@ from .views.driver_shift_views import WeeklyShiftsView, WeeklyShiftDetailView, D
 from .views.handover_review_views import HandoverReviewListView, HandoverReviewResolveView
 from .views.refund_review_views import RefundReviewListView, RefundReviewResolveView
 from apps.app_versioning.admin_urls import urlpatterns as app_version_admin_urlpatterns
-from apps.notifications.views import AdminAnnouncementListView, AdminAnnouncementPublishView
+from apps.notifications.views import (
+    AdminAnnouncementListView,
+    AdminAnnouncementPublishView,
+    AdminAnnouncementScheduleCancelView,
+    AdminAnnouncementScheduleCreateView,
+    AdminAnnouncementScheduleListView,
+    AdminAnnouncementSchedulePauseView,
+    AdminAnnouncementScheduleResumeView,
+)
 
 delivery_metrics = DeliveryPageView.as_view({"get": "delivery_metrics"})
 delivery_order_list = DeliveryPageView.as_view({"get": "delivery_order_list"})
@@ -116,4 +124,9 @@ urlpatterns += app_version_admin_urlpatterns
 urlpatterns += [
     path("announcements/", AdminAnnouncementListView.as_view(), name="admin_announcements"),
     path("announcements/<int:announcement_id>/publish/", AdminAnnouncementPublishView.as_view(), name="admin_announcement_publish"),
+    path("announcement-schedules/", AdminAnnouncementScheduleListView.as_view(), name="admin_announcement_schedules"),
+    path("announcements/<int:announcement_id>/schedule/", AdminAnnouncementScheduleCreateView.as_view(), name="admin_announcement_schedule_create"),
+    path("announcement-schedules/<int:schedule_id>/pause/", AdminAnnouncementSchedulePauseView.as_view(), name="admin_announcement_schedule_pause"),
+    path("announcement-schedules/<int:schedule_id>/resume/", AdminAnnouncementScheduleResumeView.as_view(), name="admin_announcement_schedule_resume"),
+    path("announcement-schedules/<int:schedule_id>/cancel/", AdminAnnouncementScheduleCancelView.as_view(), name="admin_announcement_schedule_cancel"),
 ]

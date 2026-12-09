@@ -54,7 +54,7 @@ ALLOWED_HOSTS = [
 # allow local hosts during development.
 if DEBUG:
     ALLOWED_HOSTS += [
-        h for h in ("localhost", "127.0.0.1", "0.0.0.0","192.168.1.90", "[::1]") if h not in ALLOWED_HOSTS
+        h for h in ("localhost", "127.0.0.1", "0.0.0.0","192.168.1.102", "[::1]") if h not in ALLOWED_HOSTS
     ]
 
 
@@ -273,6 +273,10 @@ CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_TIME_LIMIT = 60
 CELERY_TIMEZONE = "Africa/Harare"
 CELERY_BEAT_SCHEDULE = {
+    'process-due-announcement-schedules': {
+        'task': 'apps.notifications.tasks.process_due_announcement_schedules_task',
+        'schedule': 60.0,
+    },
     'expire-uncollected-packages': {
         'task': 'apps.intracity.tasks.expire_uncollected_packages_task',
         'schedule': crontab(minute='10,40', hour=0),
