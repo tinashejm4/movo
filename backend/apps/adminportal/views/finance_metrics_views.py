@@ -1,3 +1,5 @@
+from asyncio.log import logger
+
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -14,6 +16,7 @@ import django.utils.timezone as timezone
 from logging import getLogger
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
+logger = getLogger(__name__)
 
 
 class FinanceMetricSerializer(serializers.Serializer):
@@ -35,6 +38,11 @@ class FinanceMetricsView(APIView):
         to_date = request.query_params.get("to_date")
         #revenue
 
+#?from_date=2026-09-01&to_date=2026-12-09
+
+        from_date = timezone.datetime.strptime(from_date, "%Y-%m-%d").date() if from_date else None
+        to_date = timezone.datetime.strptime(to_date, "%Y-%m-%d").date() if to_date else None
+
         period_sales = Invoice.objects.filter(
             paid_at__date__gte=from_date,
             paid_at__date__lte=to_date,
@@ -45,8 +53,8 @@ class FinanceMetricsView(APIView):
 
         previous_period_start_date = None
         if from_date:
-            days = (timezone.datetime.strptime(to_date, "%Y-%m-%d").date() - timezone.datetime.strptime(from_date, "%Y-%m-%d").date()).days
-            previous_period_start_date = timezone.datetime.strptime(from_date, "%Y-%m-%d").date() - timezone.timedelta(days=days)
+            days = (to_date - from_date).days
+            previous_period_start_date = from_date - timezone.timedelta(days=days)
         
         previous_period_revenue = Invoice.objects.filter(
             paid_at__date__gte=previous_period_start_date,
@@ -92,6 +100,7 @@ class FinanceMetricsView(APIView):
             "contribution_margin": contribution_margin,
             "operating_profit": operating_profit
         }
+        logger.warning(data)
 
         serializer = FinanceMetricSerializer(data)
         return Response(serializer.data, status=status.HTTP_200_OK)

@@ -14,6 +14,7 @@ import django.utils.timezone as timezone
 from logging import getLogger
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
+logger = getLogger(__name__)
 
 class ExpenseReportView(APIView):
     permission_classes = [IsAuthenticated, IsStaff]
@@ -50,6 +51,8 @@ class ExpenseReportView(APIView):
                 "added_by": expense.added_by.username if expense.added_by else None
             } for expense in expenses]
         }
+
+        logger.warning(f"Expense report generated from {from_date} to {to_date} with total expense {context}")
 
         return Response(context, status=status.HTTP_200_OK)
 

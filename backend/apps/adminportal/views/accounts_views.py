@@ -255,6 +255,7 @@ class ListExpensesView(APIView):
     def get(self, request, account_id):
         start_date = request.query_params.get("start_date")
         end_date = request.query_params.get("end_date")
+        page_number = request.query_params.get("page_number", 1)
         if bool(start_date) != bool(end_date):
             return Response({"error": "Provide both start and end dates."}, status=status.HTTP_400_BAD_REQUEST)
         if start_date and end_date:
@@ -272,8 +273,8 @@ class ListExpensesView(APIView):
         if start_date and end_date:
             expenses = expenses.filter(actual_date__date__range=[start_date, end_date])
 
-        page = int(request.query_params.get("page", 1))
-        page_size = int(request.query_params.get("page_size", 10))
+        page = int(page_number)
+        page_size = int(request.query_params.get("page_size", 20))
         total = expenses.count()
         start = (page - 1) * page_size
         end = start + page_size
@@ -291,7 +292,13 @@ class ListExpensesView(APIView):
             "added_at": expense.added_at,
             "actual_date": expense.actual_date,
         } for expense in expenses]
-        return Response({"expenses": expenses_data, "page": page, "page_size": page_size, "total": total}, status=status.HTTP_200_OK)
+        return Response({
+            "expenses": expenses_data, 
+            "total": total, 
+            "page": page, 
+            "page_size": page_size, 
+            "num_pages": (total + page_size - 1) // page_size}, 
+            status=status.HTTP_200_OK)
 
 
 class CreateChargeView(APIView):
