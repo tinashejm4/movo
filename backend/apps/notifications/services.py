@@ -37,14 +37,16 @@ def _queue_announcement_occurrence(announcement, *, occurrence_key):
     if announcement.platform:
         tokens = tokens.filter(platform=announcement.platform)
 
-    for user_id in tokens.values_list("user_id", flat=True).distinct():
-        key = f"{occurrence_key}:{user_id}"
+    recipients = tokens.values_list("user_id", "app").distinct()
+    for user_id, app in recipients:
+        key = f"{occurrence_key}:{user_id}:{app}"
         try:
             with transaction.atomic():
                 if NotificationOutbox.objects.filter(idempotency_key=key).exists():
                     continue
                 notification = Notification.objects.create(
                     user_id=user_id,
+                    app_target=app,
                     event_type="announcement.published",
                     title=announcement.title[:120],
                     body=announcement.message[:255],
@@ -168,7 +170,7 @@ def process_due_announcement_schedules(*, limit=100):
 
 
 def queue_package_notification(
-    *, package, event_type, recipient_user_ids, title=None, body=None
+    *, package, event_type, recipient_user_ids, app_target=Notification.AppTarget.CUSTOMER, title=None, body=None
 ):
     """Persist recipient notifications and enqueue FCM only after commit."""
     try:
@@ -190,6 +192,7 @@ def queue_package_notification(
             user_id=user_id,
             package=package,
             event_type=event_type,
+            app_target=app_target,
             title=title,
             body=body,
             payload=payload,
@@ -212,6 +215,7 @@ def queue_package_assignment_notifications(*, package, biker):
         package=package,
         event_type="package.assigned",
         recipient_user_ids=[biker.user_id],
+        app_target=Notification.AppTarget.BIKER,
         title="New delivery assigned",
         body="A package has been assigned to you.",
     )
@@ -247,6 +251,7 @@ def queue_driver_shift_notification(*, biker, interval, cutoff, event_type):
             notification = Notification.objects.create(
                 user_id=biker.user_id,
                 event_type=event_type,
+                app_target=Notification.AppTarget.BIKER,
                 title=title,
                 body=body,
                 payload={"type": event_type, "shift_date": cutoff.date().isoformat()},
