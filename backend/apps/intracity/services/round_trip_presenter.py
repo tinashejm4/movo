@@ -41,6 +41,10 @@ def order_payload(order, *, user, detail=False):
         "pickup_date": pickup_date(order),
         "driver_id": order.biker_id,
         "active_stop": stop_payload(active_stop, user=user) if active_stop and order.status not in {"Cancelled", "Completed"} else None,
+        "status_history": [
+            {"status": item.status, "comments": item.comments, "updated_at": item.updated_at}
+            for item in order.status_history.all()
+        ],
     }
     if detail:
         cash = list(order.cash_events.all())

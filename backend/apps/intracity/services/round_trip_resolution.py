@@ -3,8 +3,8 @@ from django.utils import timezone
 
 from ..models import RoundTripCashEvent, RoundTripOrder, RoundTripResolution
 from .invoice_owner import ensure_invoice_refund_review
-from .round_trip_notifications import notify_round_trip
 from .round_trip_stop import _active_stop, _current_assignment, _advance_order
+from .round_trip_status import transition_round_trip
 
 
 @transaction.atomic
@@ -18,13 +18,12 @@ def fail_round_trip_stop(*, order_id, stop_id, user, data):
     stop = _active_stop(order)
     if not stop or stop.pk != stop_id or order.status not in {"Assigned", "In Transit"}:
         return None, "Only the active stop can be reported failed", 409
-    order.status = "Exception"
     order.exception_reason = data["reason"]
-    order.save(update_fields=["status", "exception_reason"])
-    notify_round_trip(
-        order=order, user_ids=[order.sender.user_id],
+    transition_round_trip(
+        order=order, status="Exception", extra_update_fields=("exception_reason",),
         event_type="round_trip.exception", title="Round trip needs review",
-        body="The driver reported a stop issue.", suffix=f"{stop.pk}:failed",
+        body="The driver reported a stop issue.", comments=data["reason"],
+        suffix=f"{stop.pk}:failed",
     )
     return order, None, 200
 
@@ -37,19 +36,19 @@ def cancel_round_trip(*, order_id, user, reason):
     if order.status not in {"Pending", "Assigned"} or order.stops.filter(sequence=1, completed_at__isnull=False).exists():
         return None, "Cancellation is available only before pickup", 409
     now = timezone.now()
-    order.status = "Cancelled"
     order.cancelled_at = now
     order.exception_reason = reason
-    order.save(update_fields=["status", "cancelled_at", "exception_reason"])
+    transition_round_trip(
+        order=order, status="Cancelled",
+        extra_update_fields=("cancelled_at", "exception_reason"),
+        event_type="round_trip.cancelled", title="Round trip cancelled",
+        body="The round trip was cancelled before pickup.", comments=reason,
+        suffix=str(now.timestamp()),
+        notify_biker=True,
+    )
     order.assignments.filter(ended_at__isnull=True).update(ended_at=now)
     order.stops.update(otp_hash="", otp_used_at=now)
     ensure_invoice_refund_review(order.invoice)
-    notify_round_trip(
-        order=order, user_ids=[order.sender.user_id, order.recipient.user_id,
-                              order.biker.user_id if order.biker_id else None],
-        event_type="round_trip.cancelled", title="Round trip cancelled",
-        body="The round trip was cancelled before pickup.", suffix=str(now.timestamp()),
-    )
     from .package_assignment import assign_pending_packages_safely
     transaction.on_commit(assign_pending_packages_safely)
     return order, None, 200
@@ -107,17 +106,28 @@ def resolve_round_trip(*, order_id, user, data):
         else:
             stop.otp_failures = 0
             stop.save(update_fields=["otp_failures"])
-            order.status = "Assigned" if stop.sequence == 1 else "In Transit"
+            next_status = "Assigned" if stop.sequence == 1 else "In Transit"
+            transition_round_trip(
+                order=order, status=next_status, extra_update_fields=("exception_reason",),
+                event_type=f"round_trip.{next_status.lower().replace(' ', '_')}",
+                comments=data["reason"],
+            )
     else:
-        order.status = "Cancelled"
         now = timezone.now()
         order.cancelled_at = now
+        transition_round_trip(
+            order=order, status="Cancelled",
+            extra_update_fields=("cancelled_at", "exception_reason"),
+            event_type="round_trip.cancelled", notify_biker=True,
+            comments=data["reason"],
+        )
         order.assignments.filter(ended_at__isnull=True).update(ended_at=now)
         from .package_assignment import assign_pending_packages_safely
         transaction.on_commit(assign_pending_packages_safely)
-    order.save()
-    from .current_round_trip_updates import notify_current_round_trip_changed
-    notify_current_round_trip_changed(order=order, reason="round_trip.resolved")
+    order.save(update_fields=["exception_reason"])
+    if outcome == "resume" and was_cash_mismatch:
+        from .current_round_trip_updates import notify_current_round_trip_changed
+        notify_current_round_trip_changed(order=order, reason="round_trip.resolved")
     if outcome == "cancelled":
         ensure_invoice_refund_review(order.invoice)
     return order, None, 200

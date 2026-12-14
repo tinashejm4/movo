@@ -112,6 +112,12 @@ class RoundTripStopOutputSerializer(serializers.Serializer):
     pod_url = serializers.CharField(allow_null=True)
 
 
+class RoundTripStatusHistorySerializer(serializers.Serializer):
+    status = serializers.CharField()
+    comments = serializers.CharField()
+    updated_at = serializers.DateTimeField()
+
+
 class RoundTripErrorSerializer(serializers.Serializer):
     error = serializers.CharField()
 
@@ -154,6 +160,7 @@ class RoundTripDetailSerializer(RoundTripListItemSerializer):
     driver_name = serializers.CharField(allow_null=True)
     driver_number = serializers.CharField(allow_null=True)
     stops = RoundTripStopOutputSerializer(many=True)
+    status_history = RoundTripStatusHistorySerializer(many=True)
 
 
 class RoundTripListSerializer(serializers.Serializer):

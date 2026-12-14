@@ -2,6 +2,7 @@ import secrets
 import uuid
 
 from django.db import models
+from django.utils import timezone
 from django.contrib.auth.models import User
 from apps.users.models import Customer, City, Biker, Suburb
 from apps.bookkeeping.models import ExchangeRate
@@ -280,6 +281,19 @@ class RoundTripOrder(models.Model):
         if not self.slug:
             self.slug = f"rt-{secrets.token_hex(6)}"
         super().save(*args, **kwargs)
+
+
+class RoundTripStatus(models.Model):
+    order = models.ForeignKey(RoundTripOrder, on_delete=models.CASCADE, related_name="status_history")
+    status = models.CharField(max_length=20, choices=RoundTripOrder.STATUS)
+    comments = models.TextField(max_length=500, blank=True)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["updated_at", "pk"]
+
+    def __str__(self):
+        return f"{self.status} - {self.order.slug}"
 
 
 class RoundTripParcel(models.Model):

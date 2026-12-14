@@ -44,7 +44,9 @@ DEBUG = os.environ.get("DEBUG", "1") == "1"
 
 ALLOWED_HOSTS = [
     host.strip()
-    for host in os.environ.get("HOSTNAME", "localhost,127.0.0.1,0.0.0.0").split(
+    for host in os.environ.get(
+        "ALLOWED_HOSTS", "localhost,127.0.0.1,0.0.0.0,192.168.18.78"
+    ).split(
         ","
     )
     if host.strip()
@@ -54,7 +56,9 @@ ALLOWED_HOSTS = [
 # allow local hosts during development.
 if DEBUG:
     ALLOWED_HOSTS += [
-        h for h in ("localhost", "127.0.0.1", "0.0.0.0","192.168.1.102", "[::1]") if h not in ALLOWED_HOSTS
+        h
+        for h in ("localhost", "127.0.0.1", "0.0.0.0", "192.168.18.78", "[::1]")
+        if h not in ALLOWED_HOSTS
     ]
 
 

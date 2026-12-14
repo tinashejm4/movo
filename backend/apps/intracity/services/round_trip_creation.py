@@ -10,6 +10,7 @@ from ..models import (Invoice, RoundTripOrder, RoundTripParcel, RoundTripStop,
 from .customer_provisioning import resolve_or_create_customer
 from .round_trip_pricing import calculate_round_trip_price
 from .round_trip_otp import issue_stop_otp
+from .round_trip_status import record_initial_round_trip_status
 
 
 STOP_ACTIONS = {
@@ -45,6 +46,7 @@ def create_round_trip(*, user, data):
         is_fast_delivery=data.get("is_fast_delivery", False),
         comments=data.get("comments", ""),
     )
+    record_initial_round_trip_status(order)
     RoundTripParcel.objects.create(
         order=order, description=data["parcels"][0].get("description") or ""
     )

@@ -41,7 +41,10 @@ class RoundTripPagination(PageNumberPagination):
 def _order_queryset():
     return RoundTripOrder.objects.select_related(
         "sender__user", "recipient__user", "biker__user", "parcel", "invoice",
-    ).prefetch_related("stops__contact__user", "stops__actions", "stops__pod", "cash_events")
+    ).prefetch_related(
+        "stops__contact__user", "stops__actions", "stops__pod", "cash_events",
+        "status_history",
+    )
 
 
 class RoundTripViewSet(ViewSet):
