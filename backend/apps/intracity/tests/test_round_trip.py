@@ -117,6 +117,26 @@ class RoundTripBackendTests(TestCase):
         self.client.force_authenticate(self.stranger)
         self.assertEqual(self.client.get(reverse("intracity_round_trip_detail", kwargs={"pk": order.pk})).status_code, 404)
 
+    def test_list_filters_round_trips_by_created_date(self):
+        order = self.create_order()
+        created_date = timezone.localdate(order.created_at)
+        matching = self.client.get(reverse("intracity_round_trip_collection"), {
+            "start_date": created_date.isoformat(), "end_date": created_date.isoformat(),
+        })
+        self.assertEqual(matching.status_code, 200, matching.data)
+        self.assertEqual(matching.data["count"], 1)
+
+        outside = self.client.get(reverse("intracity_round_trip_collection"), {
+            "start_date": "2000-01-01", "end_date": "2000-01-02",
+        })
+        self.assertEqual(outside.status_code, 200, outside.data)
+        self.assertEqual(outside.data["count"], 0)
+
+        invalid = self.client.get(reverse("intracity_round_trip_collection"), {
+            "start_date": "not-a-date",
+        })
+        self.assertEqual(invalid.status_code, 400)
+
     def test_create_accepts_null_parcel_description(self):
         data = self.request_data()
         data["parcels"][0]["description"] = None

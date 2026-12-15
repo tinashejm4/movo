@@ -1,4 +1,5 @@
 import mimetypes
+from datetime import date
 
 from django.db.models import Q
 from django.http import FileResponse
@@ -9,6 +10,7 @@ from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.exceptions import ValidationError
 from rest_framework.viewsets import ViewSet
 
 from ..models import RoundTripOrder, RoundTripPOD
@@ -95,11 +97,26 @@ class RoundTripViewSet(ViewSet):
 
     @extend_schema(tags=["intracity/Round Trips"],
                    parameters=[OpenApiParameter("search", str, required=False),
+                               OpenApiParameter("start_date", OpenApiTypes.DATE, required=False),
+                               OpenApiParameter("end_date", OpenApiTypes.DATE, required=False),
                                OpenApiParameter("page", int, required=False),
                                OpenApiParameter("page_size", int, required=False)],
                    responses={200: RoundTripListSerializer})
     def list(self, request):
         queryset = _order_queryset().filter(pk__in=visible_round_trips(request.user).values("pk"))
+        start_date = request.query_params.get("start_date")
+        end_date = request.query_params.get("end_date")
+        try:
+            start_day = date.fromisoformat(start_date) if start_date else None
+            end_day = date.fromisoformat(end_date) if end_date else None
+            if start_day and end_day and start_day > end_day:
+                raise ValueError("start_date must not be after end_date")
+            if start_date:
+                queryset = queryset.filter(created_at__date__gte=start_day)
+            if end_date:
+                queryset = queryset.filter(created_at__date__lte=end_day)
+        except (TypeError, ValueError):
+            raise ValidationError({"date_range": "Use valid YYYY-MM-DD start_date and end_date values with start_date <= end_date."})
         search = request.query_params.get("search", "").strip()
         if search:
             queryset = queryset.filter(
