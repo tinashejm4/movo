@@ -30,8 +30,14 @@ def fail_round_trip_stop(*, order_id, stop_id, user, data):
 
 @transaction.atomic
 def cancel_round_trip(*, order_id, user, reason):
-    order = RoundTripOrder.objects.select_for_update().filter(pk=order_id, sender__user=user).first()
+    order = RoundTripOrder.objects.select_for_update().filter(pk=order_id).first()
     if not order:
+        return None, "Order not found", 404
+    is_sender = order.sender.user_id == user.id
+    is_assigned_driver = order.assignments.filter(
+        biker=order.biker, biker__user=user, ended_at__isnull=True,
+    ).exists()
+    if not (is_sender or is_assigned_driver):
         return None, "Order not found", 404
     if order.status not in {"Pending", "Assigned"} or order.stops.filter(sequence=1, completed_at__isnull=False).exists():
         return None, "Cancellation is available only before pickup", 409

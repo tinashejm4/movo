@@ -10,6 +10,7 @@ def stop_payload(stop, *, user):
         "sequence": stop.sequence,
         "kind": stop.kind,
         "area_id": stop.area_id,
+        "area_name": stop.area.name,
         "address": stop.address,
         "contact_name": f"{stop.contact.user.first_name} {stop.contact.user.last_name}".strip(),
         "completed_at": stop.completed_at,
@@ -51,9 +52,17 @@ def order_payload(order, *, user, detail=False):
         pickup_stop = next((stop for stop in stops if stop.sequence == 1), None)
         driver_user = order.biker.user if order.biker_id else None
         driver_contact = getattr(driver_user, "contact", None) if driver_user else None
+        sender_user = order.sender.user
+        recipient_user = order.recipient.user
+        sender_contact = getattr(sender_user, "contact", None)
+        recipient_contact = getattr(recipient_user, "contact", None)
         payload.update({
             "sender_id": order.sender_id,
+            "sender_name": f"{sender_user.first_name} {sender_user.last_name}".strip(),
+            "sender_phone": sender_contact.phone_number if sender_contact else None,
             "recipient_id": order.recipient_id,
+            "recipient_name": f"{recipient_user.first_name} {recipient_user.last_name}".strip(),
+            "recipient_phone": recipient_contact.phone_number if recipient_contact else None,
             "city_id": order.city_id,
             "cash_amount": order.cash_amount,
             "cash_currency": order.cash_currency,
@@ -67,7 +76,12 @@ def order_payload(order, *, user, detail=False):
             "comments": order.comments,
             "is_fast_delivery": order.is_fast_delivery,
             "can_cancel": (
-                user.id == order.sender.user_id
+                (
+                    user.id == order.sender.user_id
+                    or order.assignments.filter(
+                        biker=order.biker, biker__user=user, ended_at__isnull=True,
+                    ).exists()
+                )
                 and order.status in {"Pending", "Assigned"}
                 and (pickup_stop is None or pickup_stop.completed_at is None)
             ),

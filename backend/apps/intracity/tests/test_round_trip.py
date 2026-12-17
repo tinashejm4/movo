@@ -19,7 +19,7 @@ from apps.transporters.models import BikerDailySession
 from apps.notifications.models import Notification, NotificationOutbox
 
 from ..models import (Invoice, Package, PackageStatus, Price, RoundTripAssignment, RoundTripCashEvent, RoundTripOrder,
-                      PaynowPayment, RefundReview, RoundTripPOD, RoundTripResolution,
+                      PaynowPayment, RefundReview, RoundTripPOD,
                       RoundTripVerificationAttempt)
 from ..services.round_trip_dispatch import assign_pending_round_trips, _publish_assignments
 from ..services.round_trip_expiration import expire_uncollected_round_trips
@@ -273,7 +273,7 @@ class RoundTripBackendTests(TestCase):
         package.refresh_from_db()
         self.assertIsNone(package.biker_id)
 
-    def test_cash_mismatch_staff_resolution_and_cancel_rules(self):
+    def test_cash_overrides_complete_collection_and_return_and_cancel_rules(self):
         order = self.create_order()
         assignment = self.assign(order)
         pickup, recipient, _ = list(order.stops.all())
@@ -295,22 +295,51 @@ class RoundTripBackendTests(TestCase):
             {"upload_id": "88888888-8888-4888-8888-888888888888", "image": image},
             format="multipart",
         ).status_code, 201)
-        mismatch = self.verify(order, recipient, assignment, cash_amount="20.00", cash_currency="USD")
-        self.assertEqual(mismatch.status_code, 409)
-        order.refresh_from_db()
-        self.assertEqual(order.status, "Exception")
-        self.client.force_authenticate(self.staff)
-        with patch("apps.intracity.services.round_trip_otp.secrets.randbelow", return_value=123456):
-            resolved = self.client.post(
-                reverse("intracity_round_trip_resolve", kwargs={"pk": order.pk}),
-                {"outcome": "resume", "reason": "Verified full amount with both parties", "actual_collected": "25.00"},
-                format="json",
-            )
-        self.assertEqual(resolved.status_code, 200, resolved.data)
+        collected = self.verify(
+            order, recipient, assignment, cash_amount="20.00", cash_currency="USD",
+        )
+        self.assertEqual(collected.status_code, 200, collected.data)
+        collected_event = RoundTripCashEvent.objects.get(stop=recipient)
+        self.assertEqual(collected_event.amount, Decimal("20.00"))
         order.refresh_from_db()
         self.assertEqual(order.status, "In Transit")
-        self.assertEqual(RoundTripResolution.objects.get(order=order).reported_amount, Decimal("20.00"))
-        self.assertEqual(RoundTripCashEvent.objects.get(order=order).amount, Decimal("25.00"))
+        self.assertEqual(order.cash_events.get(kind="collected").amount, Decimal("20.00"))
+        order.invoice.is_paid = True
+        order.invoice.save(update_fields=["is_paid"])
+        returned = self.verify(
+            order, order.stops.get(sequence=3), assignment,
+            cash_amount="18.00", cash_currency="USD",
+        )
+        self.assertEqual(returned.status_code, 200, returned.data)
+        self.assertEqual(
+            RoundTripCashEvent.objects.get(order=order, kind="returned").amount,
+            Decimal("18.00"),
+        )
+        order.refresh_from_db()
+        self.assertEqual(order.status, "Completed")
+
+    def test_assigned_driver_can_cancel_only_before_pickup(self):
+        order = self.create_order()
+        self.assign(order)
+        detail_url = reverse("intracity_round_trip_detail", kwargs={"pk": order.pk})
+        self.client.force_authenticate(self.biker_user)
+        self.assertTrue(self.client.get(detail_url).data["can_cancel"])
+        cancel_url = reverse("intracity_round_trip_cancel", kwargs={"pk": order.pk})
+        response = self.client.post(cancel_url, {"reason": "Vehicle issue"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "Cancelled")
+
+        self.client.force_authenticate(self.sender_user)
+        order = self.create_order()
+        assignment = self.assign(order)
+        pickup = order.stops.get(sequence=1)
+        self.assertEqual(self.verify(order, pickup, assignment).status_code, 200)
+        cancel_url = reverse("intracity_round_trip_cancel", kwargs={"pk": order.pk})
+        detail_url = reverse("intracity_round_trip_detail", kwargs={"pk": order.pk})
+        self.assertFalse(self.client.get(detail_url).data["can_cancel"])
+        response = self.client.post(cancel_url, {}, format="json")
+        self.assertEqual(response.status_code, 409, response.data)
 
     def test_round_trip_invoice_details_use_sender_as_payer(self):
         order = self.create_order()

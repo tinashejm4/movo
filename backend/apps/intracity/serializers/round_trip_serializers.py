@@ -103,6 +103,7 @@ class RoundTripStopOutputSerializer(serializers.Serializer):
     sequence = serializers.IntegerField()
     kind = serializers.CharField()
     area_id = serializers.IntegerField()
+    area_name = serializers.CharField()
     address = serializers.CharField()
     contact_name = serializers.CharField()
     completed_at = serializers.DateTimeField(allow_null=True)
@@ -143,7 +144,11 @@ class RoundTripListItemSerializer(serializers.Serializer):
 
 class RoundTripDetailSerializer(RoundTripListItemSerializer):
     sender_id = serializers.IntegerField()
+    sender_name = serializers.CharField()
+    sender_phone = serializers.CharField(allow_null=True)
     recipient_id = serializers.IntegerField()
+    recipient_name = serializers.CharField()
+    recipient_phone = serializers.CharField(allow_null=True)
     city_id = serializers.IntegerField()
     cash_amount = serializers.DecimalField(max_digits=10, decimal_places=2)
     cash_currency = serializers.CharField()

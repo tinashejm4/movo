@@ -99,18 +99,16 @@ def verify_round_trip_stop(*, order_id, stop_id, user, data):
         currency = data.get("cash_currency")
         if amount is None or currency is None:
             return None, "cash_amount and cash_currency are required", 400
-        expected = order.cash_amount
         if stop.kind == "sender_return":
             collected = order.cash_events.filter(kind="collected").first()
             if collected is None:
                 return None, "Cash collection has not been recorded", 409
-            expected = collected.amount
         RoundTripCashEvent.objects.create(
             order=order, stop=stop, assignment=assignment,
             kind="collected" if stop.kind == "recipient" else "returned",
             amount=amount, currency=currency, recorded_by=user,
         )
-        if amount != expected or currency != order.cash_currency:
+        if currency != order.cash_currency:
             stop.otp_used_at = timezone.now()
             stop.save(update_fields=["otp_used_at"])
             order.exception_reason = "cash_mismatch"
@@ -124,7 +122,7 @@ def verify_round_trip_stop(*, order_id, stop_id, user, data):
                 stop=stop, assignment=assignment, biker=assignment.biker,
                 accepted=False, reason="cash_mismatch",
             )
-            return None, "Cash amount differs from the expected amount; staff review required", 409
+            return None, "Cash currency differs from the expected currency; staff review required", 409
 
     now = timezone.now()
     RoundTripVerificationAttempt.objects.create(
