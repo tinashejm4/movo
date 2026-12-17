@@ -76,12 +76,21 @@ class DropoffPackageResponseSerializer(serializers.Serializer):
 
 
 class ConfirmCashReceivedRequestSerializer(serializers.Serializer):
-    package_id = serializers.IntegerField()
+    package_id = serializers.IntegerField(required=False)
+    round_trip_id = serializers.IntegerField(required=False)
+
+    def validate(self, attrs):
+        if ("package_id" in attrs) == ("round_trip_id" in attrs):
+            raise serializers.ValidationError(
+                "Provide exactly one of package_id or round_trip_id."
+            )
+        return attrs
 
 
 class ConfirmCashReceivedResponseSerializer(serializers.Serializer):
     message = serializers.CharField()
-    package_id = serializers.IntegerField()
+    package_id = serializers.IntegerField(required=False)
+    round_trip_id = serializers.IntegerField(required=False)
     invoice_id = serializers.IntegerField()
     amount = serializers.DecimalField(max_digits=10, decimal_places=2)
     paid_at = serializers.DateTimeField()

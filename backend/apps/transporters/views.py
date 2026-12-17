@@ -27,6 +27,7 @@ from .shift_service import clock_out, effective_shift, reconcile_driver, shift_a
 from .services import (
     CashConfirmationError,
     confirm_cash_received,
+    confirm_round_trip_cash_received,
     free_drivers_and_close_packages,
 )
 from .handover_verifiers import make_offline_verifier
@@ -328,10 +329,16 @@ class TransporterView(ViewSet):
         serializer.is_valid(raise_exception=True)
 
         try:
-            receipt = confirm_cash_received(
-                package_id=serializer.validated_data["package_id"],
-                biker_user=request.user,
-            )
+            if "round_trip_id" in serializer.validated_data:
+                receipt = confirm_round_trip_cash_received(
+                    round_trip_id=serializer.validated_data["round_trip_id"],
+                    biker_user=request.user,
+                )
+            else:
+                receipt = confirm_cash_received(
+                    package_id=serializer.validated_data["package_id"],
+                    biker_user=request.user,
+                )
         except CashConfirmationError as error:
             return Response({"error": str(error)}, status=error.status_code)
 

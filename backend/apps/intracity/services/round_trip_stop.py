@@ -2,7 +2,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from ..models import (RoundTripAssignment, RoundTripCashEvent,
-                      RoundTripOrder, RoundTripStop,
+                      Invoice, RoundTripOrder, RoundTripStop,
                       RoundTripVerificationAttempt)
 from .round_trip_notifications import notify_round_trip
 from .round_trip_otp import OTP_MAX_FAILURES, check_stop_otp
@@ -71,6 +71,10 @@ def verify_round_trip_stop(*, order_id, stop_id, user, data):
         return None, "Order is not ready for verification", 409
     if _active_stop(order).pk != stop.pk:
         return None, "Only the active stop can be verified", 409
+    if stop.kind == "sender_return":
+        invoice = Invoice.objects.select_for_update().filter(round_trip=order).first()
+        if invoice is None or not invoice.is_paid:
+            return None, "Invoice must be paid before completing the sender return", 409
     reason = check_stop_otp(stop, data["otp"])
     if reason:
         RoundTripVerificationAttempt.objects.create(

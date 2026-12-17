@@ -229,7 +229,27 @@ class RoundTripBackendTests(TestCase):
         self.client.force_authenticate(self.stranger)
         self.assertEqual(self.client.get(pod_url).status_code, 403)
         self.client.force_authenticate(self.biker_user)
-        self.assertEqual(self.verify(order, sender_return, assignment, cash_amount="25.00", cash_currency="USD").status_code, 200)
+        unpaid_return = self.verify(
+            order,
+            sender_return,
+            assignment,
+            cash_amount="25.00",
+            cash_currency="USD",
+        )
+        self.assertEqual(unpaid_return.status_code, 409)
+        self.assertIn("Invoice must be paid", unpaid_return.data["error"])
+        order.invoice.is_paid = True
+        order.invoice.save(update_fields=["is_paid"])
+        self.assertEqual(
+            self.verify(
+                order,
+                sender_return,
+                assignment,
+                cash_amount="25.00",
+                cash_currency="USD",
+            ).status_code,
+            200,
+        )
         order.refresh_from_db()
         self.assertEqual(order.status, "Completed")
         self.assertEqual(RoundTripCashEvent.objects.filter(order=order).count(), 2)
