@@ -222,6 +222,7 @@ class Expense(models.Model):
         on_delete=models.SET_NULL,
         null=True,
         related_name="reversed_expenses",
+        blank=True,
     )
     reason_for_reversal = models.TextField(blank=True, null=True)
     added_by = models.ForeignKey(User, on_delete = models.SET_NULL, null = True)
@@ -439,7 +440,7 @@ class ExchangeRate(models.Model):
 
 
 class VAT(models.Model):
-    rate = models.DecimalField(max_digits=5, decimal_places=5)
+    rate = models.DecimalField(max_digits=6, decimal_places=3)
     effective_from = models.DateField()
     effective_to = models.DateField(null=True, blank=True)
 

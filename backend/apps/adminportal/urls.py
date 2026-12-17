@@ -43,6 +43,7 @@ from apps.adminportal.views.accounts_views import (
 )
 from .views.finance_reports_views import ExpenseReportView, RevenueReportView, ProfitReportView, ZimraReturnView
 
+from .views.fleet_metrics_views import FleetMetricsView
 from .views.finance_metrics_views import FinanceMetricsView
 from .views.delivery_order_views import DeliveryPageView
 from .views.asset_views import AssetImageContentView, AssetImagesView, AssetsView
@@ -117,7 +118,7 @@ urlpatterns = [
     path("accounts/revenue-report/", RevenueReportView.as_view(), name="revenue_report_view"),
     path("accounts/profit-report/", ProfitReportView.as_view(), name="profit_report_view"),
     path("accounts/zimra-return/", ZimraReturnView.as_view(), name="zimra_return_view"),
-
+    path("fleet/fleet-metrics/", FleetMetricsView.as_view(), name="fleet_metrics_view"),
 ]
 
 urlpatterns += app_version_admin_urlpatterns

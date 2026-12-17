@@ -86,7 +86,7 @@ class RevenueReportView(APIView):
                 "amount": invoice.amount,
                 "payment_method": invoice.payment_method,
                 "created_at": invoice.paid_at,
-                "added_by": invoice.added_by.username if invoice.added_by else None
+                "added_by": "-"
             } for invoice in invoices]
         }
 
@@ -122,18 +122,18 @@ class ProfitReportView(APIView):
             "from_date": from_date,
             "to_date": to_date,
             "total_revenue": total_revenue,
-            "total_variable_expense": total_variable_expense,
-            "contribution": total_revenue - total_variable_expense,
-            "total_expense": total_expense,
-            "net_profit": total_revenue - (total_expense + total_variable_expense),
+            "total_variable_expense": float(total_variable_expense),
+            "contribution": float(total_revenue) - float(total_variable_expense),
+            "total_expense": float(total_expense),
+            "net_profit": float(total_revenue) - (float(total_expense) + float(total_variable_expense)),
             #summ the expenses for each variable expense type
             "variable_expenses": [{
                 "expense": expense_type.name if expense_type else None,
-                "amount": variable_expenses.filter(expense_type=expense_type).aggregate(total=models.Sum("amount"))["total"] or 0
+                "amount": float(variable_expenses.filter(expense_type=expense_type).aggregate(total=models.Sum("amount"))["total"] or 0)
             } for expense_type in set(expense.expense_type for expense in variable_expenses)],
             "expenses": [{
                 "expense": expense_type.name if expense_type else None,
-                "amount": expenses.filter(expense_type=expense_type).aggregate(total=models.Sum("amount"))["total"] or 0
+                "amount": float(expenses.filter(expense_type=expense_type).aggregate(total=models.Sum("amount"))["total"] or 0)
             } for expense_type in set(expense.expense_type for expense in expenses)]
         }
 

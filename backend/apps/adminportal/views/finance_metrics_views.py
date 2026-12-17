@@ -1,4 +1,5 @@
 from asyncio.log import logger
+from decimal import Decimal
 
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated
@@ -6,15 +7,10 @@ from rest_framework.response import Response
 from rest_framework import status
 from django.db import models
 from apps.users.permissions import IsStaff
-from apps.transporters.shift_service import effective_shift, shift_allows_work, reconcile_driver
-from django.shortcuts import get_object_or_404
-from django.http import JsonResponse
-from django.db.models import OuterRef, Subquery
-from apps.intracity.models import PackageStatus,Invoice, Package
+from apps.intracity.models import Invoice
 from apps.bookkeeping.models import Expense
 import django.utils.timezone as timezone
 from logging import getLogger
-from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 logger = getLogger(__name__)
 
@@ -82,12 +78,12 @@ class FinanceMetricsView(APIView):
             actual_date__date__lte=to_date
         ).aggregate(total_expenses=models.Sum("amount"))["total_expenses"] or 0
 
-        contribution = revenue - variable_expenses
+        contribution = Decimal(revenue) - Decimal(variable_expenses)
         contribution_margin = 0
         if revenue:
-            contribution_margin = contribution / revenue * 100
+            contribution_margin = contribution / Decimal(revenue) * 100
 
-        operating_profit = contribution - fixed_expenses
+        operating_profit = contribution - Decimal(fixed_expenses)
 
         data = {
             "revenue": revenue,
