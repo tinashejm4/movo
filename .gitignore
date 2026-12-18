@@ -2,6 +2,7 @@
 staticfiles/
 media/
 .env
+secrets/firebase-admin.json
 __pycache__/
 *.pyc
 *.pyo

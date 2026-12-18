@@ -32,6 +32,7 @@ services:
     command: celery -A Movo worker --loglevel=INFO
     volumes:
       - ./backend:/app
+      - ./secrets/firebase-admin.json:/run/secrets/firebase-admin.json:ro
     env_file:
       - .env
     environment:
@@ -44,7 +45,7 @@ services:
       DB_PORT: "5432"
       CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/1}
       FIREBASE_CREDENTIALS_JSON: ${FIREBASE_CREDENTIALS_JSON:-}
-      FIREBASE_CREDENTIALS_PATH: ${FIREBASE_CREDENTIALS_PATH:-}
+      FIREBASE_CREDENTIALS_PATH: ${FIREBASE_CREDENTIALS_PATH:-/run/secrets/firebase-admin.json}
     depends_on:
       db:
         condition: service_started
