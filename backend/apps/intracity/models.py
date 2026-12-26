@@ -14,6 +14,10 @@ class Package(models.Model):
     sender = models.ForeignKey(
         Customer, on_delete=models.CASCADE, related_name="local_sender"
     )
+    created_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="created_intracity_packages",
+    )
     receiver = models.ForeignKey(
         Customer, on_delete=models.CASCADE, related_name="local_receiver"
     )
@@ -254,6 +258,10 @@ class RoundTripOrder(models.Model):
     )]
     slug = models.SlugField(max_length=32, unique=True, editable=False)
     sender = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="round_trips_sent")
+    created_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="created_intracity_round_trips",
+    )
     recipient = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="round_trips_received")
     city = models.ForeignKey(City, on_delete=models.PROTECT)
     biker = models.ForeignKey(Biker, on_delete=models.SET_NULL, null=True, blank=True)

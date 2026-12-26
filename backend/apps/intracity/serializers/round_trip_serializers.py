@@ -66,6 +66,22 @@ class RoundTripCreateSerializer(serializers.Serializer):
         return data
 
 
+class StaffRoundTripSenderSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=150)
+    phone = serializers.CharField(max_length=30)
+
+    def validate_phone(self, value):
+        from apps.users.utils import is_valid_zimbabwean_number
+
+        if not is_valid_zimbabwean_number(value):
+            raise serializers.ValidationError("Enter a valid Zimbabwean phone number.")
+        return value
+
+
+class StaffRoundTripCreateSerializer(RoundTripCreateSerializer):
+    sender = StaffRoundTripSenderSerializer()
+
+
 class RoundTripVerifySerializer(serializers.Serializer):
     otp = serializers.RegexField(regex=r"^\d{6}$")
     cash_amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.00"), required=False)

@@ -21,8 +21,9 @@ STOP_ACTIONS = {
 
 
 @transaction.atomic
-def create_round_trip(*, user, data):
-    sender = Customer.objects.filter(user=user).first()
+def create_round_trip(*, data, user=None, sender=None, created_by=None):
+    if sender is None and user is not None:
+        sender = Customer.objects.filter(user=user).first()
     if sender is None:
         raise ValidationError({"sender": "Customer profile required."})
     recipient_input = data["stops"][0]
@@ -45,6 +46,7 @@ def create_round_trip(*, user, data):
         cash_amount=collection["amount"], cash_currency=collection["currency"],
         is_fast_delivery=data.get("is_fast_delivery", False),
         comments=data.get("comments", ""),
+        created_by=created_by,
     )
     record_initial_round_trip_status(order)
     RoundTripParcel.objects.create(

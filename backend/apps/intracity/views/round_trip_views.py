@@ -2,6 +2,7 @@ import mimetypes
 from datetime import date
 
 from django.db.models import Q
+from django.db import transaction
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -22,7 +23,10 @@ from ..serializers.round_trip_serializers import (
     RoundTripResolveSerializer, RoundTripVerifySerializer,
     RoundTripRenewResponseSerializer, RoundTripCurrentResponseSerializer,
     RoundTripActiveResponseSerializer,
+    StaffRoundTripCreateSerializer,
 )
+from ..permissions import IsBikerOrStaff
+from ..services.customer_provisioning import resolve_or_create_customer
 from ..services.round_trip_access import is_round_trip_staff, visible_round_trips
 from ..services.round_trip_creation import create_round_trip
 from ..services.round_trip_pod import upload_round_trip_pod
@@ -51,6 +55,11 @@ def _order_queryset():
 
 class RoundTripViewSet(ViewSet):
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        if self.action == "staff_create":
+            return [IsBikerOrStaff()]
+        return [permission() for permission in self.permission_classes]
 
     @extend_schema(tags=["intracity/Round Trips"], responses={200: RoundTripCurrentResponseSerializer})
     def current(self, request):
@@ -94,6 +103,26 @@ class RoundTripViewSet(ViewSet):
         order = get_object_or_404(_order_queryset(), pk=order.pk)
         return Response(RoundTripDetailSerializer(order_payload(order, user=request.user, detail=True)).data,
                         status=status.HTTP_201_CREATED)
+
+    @extend_schema(tags=["intracity/Round Trips"], request=StaffRoundTripCreateSerializer,
+                   responses={201: RoundTripDetailSerializer})
+    @transaction.atomic
+    def staff_create(self, request):
+        serializer = StaffRoundTripCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        sender_data = data.pop("sender")
+        sender = resolve_or_create_customer(sender_data["phone"], sender_data["name"])
+        order = create_round_trip(
+            sender=sender, created_by=request.user, data=data
+        )
+        order = get_object_or_404(_order_queryset(), pk=order.pk)
+        return Response(
+            RoundTripDetailSerializer(
+                order_payload(order, user=request.user, detail=True)
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
 
     @extend_schema(tags=["intracity/Round Trips"],
                    parameters=[OpenApiParameter("search", str, required=False),

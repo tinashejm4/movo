@@ -9,6 +9,7 @@ from .views.round_trip_views import RoundTripViewSet
 from .views.operating_hours_views import OperationalDateView, OperationalDaysView
 
 package_create = PackageViewSet.as_view({"post": "create_package"})
+staff_package_create = PackageViewSet.as_view({"post": "staff_create_package"})
 package_detail = PackageViewSet.as_view({"get": "package_detail"})
 package_list = PackageViewSet.as_view({"get": "list_packages"})
 package_status = PackageViewSet.as_view({"get": "current_status"})
@@ -38,6 +39,7 @@ package_images = PackageViewSet.as_view(
 
 round_trip_price = RoundTripViewSet.as_view({"post": "calculate_price"})
 round_trip_collection = RoundTripViewSet.as_view({"post": "create", "get": "list"})
+staff_round_trip_create = RoundTripViewSet.as_view({"post": "staff_create"})
 round_trip_current = RoundTripViewSet.as_view({"get": "current"})
 round_trip_active = RoundTripViewSet.as_view({"get": "active"})
 round_trip_detail = RoundTripViewSet.as_view({"get": "retrieve"})
@@ -55,6 +57,7 @@ urlpatterns = [
     path("operating-days/check/", OperationalDateView.as_view(), name="intracity_operating_day_check"),
     path("round-trips/calculate-price/", round_trip_price, name="intracity_round_trip_price"),
     path("round-trips/", round_trip_collection, name="intracity_round_trip_collection"),
+    path("staff/round-trips/", staff_round_trip_create, name="intracity_staff_round_trip_create"),
     path("round-trips/current/", round_trip_current, name="intracity_round_trip_current"),
     path("round-trips/active/", round_trip_active, name="intracity_round_trip_active"),
     path("round-trips/<int:pk>/", round_trip_detail, name="intracity_round_trip_detail"),
@@ -70,6 +73,7 @@ urlpatterns = [
         name="intracity_sender_receiver_login",
     ),
     path("create-package/", package_create, name="intracity_create_package"),
+    path("staff/packages/", staff_package_create, name="intracity_staff_package_create"),
     path("renew/", renew_package, name="intracity_renew_package"),
     path("invoice-details/", invoice_details, name="intracity_invoice_details"),
     path("package/", package_detail, name="intracity_package_detail"),
