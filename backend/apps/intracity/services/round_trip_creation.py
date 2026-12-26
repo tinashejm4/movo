@@ -8,6 +8,7 @@ from apps.users.utils import is_valid_zimbabwean_number
 from ..models import (Invoice, RoundTripOrder, RoundTripParcel, RoundTripStop,
                       RoundTripStopAction)
 from .customer_provisioning import resolve_or_create_customer
+from .creator_assignment import lock_available_creator_biker
 from .round_trip_pricing import calculate_round_trip_price
 from .round_trip_otp import issue_stop_otp
 from .round_trip_status import record_initial_round_trip_status
@@ -21,7 +22,10 @@ STOP_ACTIONS = {
 
 
 @transaction.atomic
-def create_round_trip(*, data, user=None, sender=None, created_by=None):
+def create_round_trip(*, data, user=None, sender=None, sender_data=None, created_by=None):
+    assigned_biker = lock_available_creator_biker(created_by) if created_by else None
+    if sender is None and sender_data is not None:
+        sender = resolve_or_create_customer(sender_data["phone"], sender_data["name"])
     if sender is None and user is not None:
         sender = Customer.objects.filter(user=user).first()
     if sender is None:
@@ -70,5 +74,9 @@ def create_round_trip(*, data, user=None, sender=None, created_by=None):
     from .current_round_trip_updates import notify_current_round_trip_changed
     notify_current_round_trip_changed(order=order, reason="round_trip.created")
     from .round_trip_dispatch import assign_pending_round_trips_safely
+    if assigned_biker is not None:
+        from .round_trip_dispatch import assign_round_trip_to_biker, _publish_assignments
+        payload = assign_round_trip_to_biker(order, assigned_biker)
+        transaction.on_commit(lambda: _publish_assignments((payload,)))
     transaction.on_commit(assign_pending_round_trips_safely)
     return order

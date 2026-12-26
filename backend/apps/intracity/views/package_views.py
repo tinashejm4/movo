@@ -43,6 +43,7 @@ from ..services.create_package import (
     create_package as create_package_service,
     create_staff_package as create_staff_package_service,
 )
+from ..services.creator_assignment import CreatorDriverUnavailable
 from ..permissions import IsBikerOrStaff
 from ..services.package_pricing import (
     PackagePricingError,
@@ -534,6 +535,11 @@ class PackageViewSet(ViewSet):
             )
         except PackageCreationNotFound as exc:
             return Response({"error": str(exc)}, status=status.HTTP_404_NOT_FOUND)
+        except CreatorDriverUnavailable:
+            return Response(
+                {"error": "Driver is currently unavailable. Ask staff to create this order for normal dispatch."},
+                status=status.HTTP_409_CONFLICT,
+            )
         except PackageCreationError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 

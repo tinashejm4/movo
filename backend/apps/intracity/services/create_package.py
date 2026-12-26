@@ -7,6 +7,7 @@ from apps.users.models import City, Customer, Suburb
 
 from ..models import Invoice, Package, PackageStatus
 from .customer_provisioning import resolve_or_create_customer
+from .creator_assignment import lock_available_creator_biker
 from .current_package_updates import notify_current_packages_changed
 from .package_assignment import assign_pending_packages_safely
 from .package_notifications import send_package_booking_sms
@@ -52,6 +53,7 @@ def create_package(*, user, data):
 
 @transaction.atomic
 def create_staff_package(*, creator, data):
+    assigned_biker = lock_available_creator_biker(creator)
     sender_data = data["sender"]
     receiver_data = data["recipient"]
     sender = resolve_or_create_customer(sender_data["phone"], sender_data["name"])
@@ -64,12 +66,14 @@ def create_staff_package(*, creator, data):
         data=data,
         notification_phone=receiver_data["phone"],
         created_by=creator,
+        assigned_biker=assigned_biker,
     )
 
 
 @transaction.atomic
 def create_package_for_customers(
-    *, sender, receiver, data, notification_phone, is_sender_initiated=True, created_by=None
+    *, sender, receiver, data, notification_phone, is_sender_initiated=True,
+    created_by=None, assigned_biker=None,
 ):
     city = City.objects.first()
     try:
@@ -110,6 +114,9 @@ def create_package_for_customers(
         )
     )
     notify_current_packages_changed(package=package, reason="created")
+    if assigned_biker is not None:
+        from .package_assignment import assign_package_to_biker
+        assign_package_to_biker(package, assigned_biker)
     transaction.on_commit(assign_pending_packages_safely)
     return package, invoice
 

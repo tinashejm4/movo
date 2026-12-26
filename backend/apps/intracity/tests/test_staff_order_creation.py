@@ -1,14 +1,20 @@
 from decimal import Decimal
+from datetime import time
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
+from django.utils import timezone
 
 from apps.users.models import Biker, Branch, City, Customer, Staff, Suburb
+from apps.transporters.models import BikerDailySession, WeeklyDriverShift
 
-from ..models import Invoice, Package, Price, RoundTripOrder
+from ..models import (
+    Invoice, Package, PackageAssignment, PackageStatus, Price,
+    RoundTripAssignment, RoundTripOrder,
+)
 
 
 class StaffOrderCreationTests(APITestCase):
@@ -35,6 +41,14 @@ class StaffOrderCreationTests(APITestCase):
 
         biker_user = User.objects.create_user(username="driver", password="pass")
         self.biker = Biker.objects.create(user=biker_user)
+        today = timezone.localdate()
+        WeeklyDriverShift.objects.update_or_create(
+            weekday=today.weekday(),
+            defaults={"is_open": True, "start_time": time(0, 0), "end_time": time(23, 59, 59)},
+        )
+        BikerDailySession.objects.create(
+            biker=self.biker, date=today, start_time=timezone.now(), is_active=True
+        )
         branch = Branch.objects.create(name="Harare branch", address="CBD")
         staff_user = User.objects.create_user(username="staff", password="pass")
         self.staff = Staff.objects.create(
@@ -74,23 +88,32 @@ class StaffOrderCreationTests(APITestCase):
         self, assign_packages, send_sms
     ):
         self.client.force_authenticate(self.biker.user)
-        with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(
-                reverse("intracity_staff_package_create"),
-                self.package_payload(),
-                format="json",
-            )
+        with patch("apps.intracity.services.package_assignment.queue_package_assignment_notifications") as assignment_notice:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(
+                    reverse("intracity_staff_package_create"),
+                    self.package_payload(),
+                    format="json",
+                )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         package = Package.objects.get(pk=response.data["package_id"])
         invoice = Invoice.objects.get(package=package)
         self.assertEqual(package.sender, self.sender)
         self.assertEqual(package.receiver, self.recipient)
         self.assertEqual(package.created_by, self.biker.user)
+        self.assertEqual(package.biker, self.biker)
+        self.assertIsNotNone(package.assigned_at)
+        self.assertEqual(PackageAssignment.objects.filter(package=package, biker=self.biker).count(), 1)
+        self.assertEqual(
+            list(PackageStatus.objects.filter(package=package).values_list("status", flat=True)),
+            ["Pending", "Assigned"],
+        )
         self.assertTrue(package.is_sender_initiated)
         self.assertEqual(invoice.amount, Decimal("10.00"))
         self.assertFalse(invoice.is_paid)
         self.assertIsNone(invoice.paid_at)
         self.assertTrue(send_sms.called)
+        assignment_notice.assert_called_once_with(package=package, biker=self.biker)
         self.assertTrue(assign_packages.called)
 
         self.client.force_authenticate(self.staff_user)
@@ -103,6 +126,8 @@ class StaffOrderCreationTests(APITestCase):
         self.assertEqual(staff_response.status_code, status.HTTP_201_CREATED)
         staff_package = Package.objects.get(pk=staff_response.data["package_id"])
         self.assertEqual(staff_package.created_by, self.staff_user)
+        self.assertIsNone(staff_package.biker)
+        self.assertEqual(staff_package.status_set.last().status, "Pending")
 
     @patch("apps.intracity.services.round_trip_otp.send_round_trip_sms")
     @patch("apps.intracity.services.round_trip_dispatch.assign_pending_round_trips_safely")
@@ -120,6 +145,8 @@ class StaffOrderCreationTests(APITestCase):
         order = RoundTripOrder.objects.get(pk=response.data["round_trip_id"])
         invoice = Invoice.objects.get(round_trip=order)
         self.assertEqual(order.created_by, self.staff_user)
+        self.assertIsNone(order.biker)
+        self.assertEqual(order.status, "Pending")
         self.assertEqual(order.sender.user.username, "771110003")
         self.assertEqual(order.recipient, self.recipient)
         self.assertFalse(invoice.is_paid)
@@ -128,15 +155,52 @@ class StaffOrderCreationTests(APITestCase):
         self.assertTrue(assign_round_trips.called)
 
         self.client.force_authenticate(self.biker.user)
-        with self.captureOnCommitCallbacks(execute=True):
-            driver_response = self.client.post(
-                reverse("intracity_staff_round_trip_create"),
-                self.round_trip_payload(),
-                format="json",
-            )
+        with patch("apps.intracity.services.round_trip_status.notify_round_trip") as assignment_notice:
+            with self.captureOnCommitCallbacks(execute=True):
+                driver_response = self.client.post(
+                    reverse("intracity_staff_round_trip_create"),
+                    self.round_trip_payload(),
+                    format="json",
+                )
         self.assertEqual(driver_response.status_code, status.HTTP_201_CREATED)
         driver_order = RoundTripOrder.objects.get(pk=driver_response.data["round_trip_id"])
         self.assertEqual(driver_order.created_by, self.biker.user)
+        self.assertEqual(driver_order.biker, self.biker)
+        self.assertEqual(driver_order.status, "Assigned")
+        self.assertEqual(
+            RoundTripAssignment.objects.filter(order=driver_order, biker=self.biker).count(), 1
+        )
+        self.assertEqual(
+            list(driver_order.status_history.values_list("status", flat=True)),
+            ["Pending", "Assigned"],
+        )
+        self.assertEqual(assignment_notice.call_args.kwargs["event_type"], "round_trip.assigned")
+
+    @patch("apps.intracity.services.create_package.send_package_booking_sms")
+    @patch("apps.intracity.services.create_package.assign_pending_packages_safely")
+    @patch("apps.intracity.services.round_trip_dispatch.assign_pending_round_trips_safely")
+    def test_unavailable_driver_gets_conflict_without_provisioning_or_orders(
+        self, _dispatch_round_trips, _dispatch_packages, _sms
+    ):
+        BikerDailySession.objects.filter(biker=self.biker).update(is_active=False)
+        package_payload = self.package_payload()
+        package_payload["sender"] = {"name": "New Sender", "phone": "0771110004"}
+        round_trip_payload = self.round_trip_payload()
+        round_trip_payload["sender"] = {"name": "Another Sender", "phone": "0771110005"}
+
+        self.client.force_authenticate(self.biker.user)
+        for endpoint, payload in (
+            ("intracity_staff_package_create", package_payload),
+            ("intracity_staff_round_trip_create", round_trip_payload),
+        ):
+            response = self.client.post(reverse(endpoint), payload, format="json")
+            self.assertEqual(response.status_code, status.HTTP_409_CONFLICT, response.data)
+            self.assertIn("Ask staff", response.data["error"])
+
+        self.assertEqual(Package.objects.count(), 0)
+        self.assertEqual(RoundTripOrder.objects.count(), 0)
+        self.assertEqual(Invoice.objects.count(), 0)
+        self.assertFalse(User.objects.filter(username__in=["771110004", "771110005"]).exists())
 
     def test_customer_and_anonymous_users_cannot_create_staff_orders(self):
         for endpoint, payload in (

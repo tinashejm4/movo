@@ -26,9 +26,9 @@ from ..serializers.round_trip_serializers import (
     StaffRoundTripCreateSerializer,
 )
 from ..permissions import IsBikerOrStaff
-from ..services.customer_provisioning import resolve_or_create_customer
 from ..services.round_trip_access import is_round_trip_staff, visible_round_trips
 from ..services.round_trip_creation import create_round_trip
+from ..services.creator_assignment import CreatorDriverUnavailable
 from ..services.round_trip_pod import upload_round_trip_pod
 from ..services.round_trip_presenter import order_payload
 from ..services.round_trip_pricing import calculate_round_trip_price
@@ -112,10 +112,15 @@ class RoundTripViewSet(ViewSet):
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
         sender_data = data.pop("sender")
-        sender = resolve_or_create_customer(sender_data["phone"], sender_data["name"])
-        order = create_round_trip(
-            sender=sender, created_by=request.user, data=data
-        )
+        try:
+            order = create_round_trip(
+                sender_data=sender_data, created_by=request.user, data=data
+            )
+        except CreatorDriverUnavailable:
+            return Response(
+                {"error": "Driver is currently unavailable. Ask staff to create this order for normal dispatch."},
+                status=status.HTTP_409_CONFLICT,
+            )
         order = get_object_or_404(_order_queryset(), pk=order.pk)
         return Response(
             RoundTripDetailSerializer(

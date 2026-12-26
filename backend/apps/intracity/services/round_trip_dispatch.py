@@ -27,22 +27,26 @@ def assign_pending_round_trips():
     free = [biker for biker in bikers if not is_biker_busy(biker)]
     payloads = []
     for order, biker in zip(orders, free):
-        order.biker = biker
-        order.assigned_at = timezone.now()
-        order.save(update_fields=["biker", "assigned_at"])
-        assignment = RoundTripAssignment.objects.create(order=order, biker=biker)
-        first_stop = order.stops.get(sequence=1)
-        transition_round_trip(
-            order=order, status="Assigned", event_type="round_trip.assigned",
-            title="Round trip assigned", body="A driver has been assigned to the round trip.",
-            notify_biker=True, suffix=str(assignment.pk),
-        )
-        payloads.append({"round_trip_id": order.pk, "slug": order.slug,
-                         "biker_id": biker.pk,
-                         "active_stop_id": first_stop.pk})
+        payloads.append(assign_round_trip_to_biker(order, biker))
     transaction.on_commit(lambda: _publish_assignments(payloads))
     return {"assigned_count": len(payloads), "assigned_orders": payloads,
             "unassigned_count": max(0, len(orders) - len(payloads))}
+
+
+def assign_round_trip_to_biker(order, biker):
+    """Apply the established assignment record, transition, and notification flow."""
+    order.biker = biker
+    order.assigned_at = timezone.now()
+    order.save(update_fields=["biker", "assigned_at"])
+    assignment = RoundTripAssignment.objects.create(order=order, biker=biker)
+    first_stop = order.stops.get(sequence=1)
+    transition_round_trip(
+        order=order, status="Assigned", event_type="round_trip.assigned",
+        title="Round trip assigned", body="A driver has been assigned to the round trip.",
+        notify_biker=True, suffix=str(assignment.pk),
+    )
+    return {"round_trip_id": order.pk, "slug": order.slug,
+            "biker_id": biker.pk, "active_stop_id": first_stop.pk}
 
 
 def assign_pending_round_trips_safely():
