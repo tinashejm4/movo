@@ -129,6 +129,25 @@ class StaffOrderCreationTests(APITestCase):
         self.assertIsNone(staff_package.biker)
         self.assertEqual(staff_package.status_set.last().status, "Pending")
 
+    @patch("apps.intracity.services.create_package.send_package_booking_sms")
+    @patch("apps.intracity.services.create_package.assign_pending_packages_safely")
+    def test_staff_package_accepts_null_addresses_and_stores_empty_strings(
+        self, _assign_packages, _send_sms
+    ):
+        self.client.force_authenticate(self.staff_user)
+        payload = self.package_payload()
+        payload["pickup_location"] = None
+        payload["dropoff_location"] = None
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                reverse("intracity_staff_package_create"), payload, format="json"
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        package = Package.objects.get(pk=response.data["package_id"])
+        self.assertEqual(package.pickup_address, "")
+        self.assertEqual(package.dropoff_address, "")
+
     @patch("apps.intracity.services.round_trip_otp.send_round_trip_sms")
     @patch("apps.intracity.services.round_trip_dispatch.assign_pending_round_trips_safely")
     def test_staff_can_create_round_trip_and_provision_sender(
@@ -175,6 +194,27 @@ class StaffOrderCreationTests(APITestCase):
             ["Pending", "Assigned"],
         )
         self.assertEqual(assignment_notice.call_args.kwargs["event_type"], "round_trip.assigned")
+
+    @patch("apps.intracity.services.round_trip_otp.send_round_trip_sms")
+    @patch("apps.intracity.services.round_trip_dispatch.assign_pending_round_trips_safely")
+    def test_staff_round_trip_accepts_null_addresses_and_stores_empty_strings(
+        self, _assign_round_trips, _send_sms
+    ):
+        self.client.force_authenticate(self.staff_user)
+        payload = self.round_trip_payload()
+        payload["sender"].pop("name")
+        payload["pickup"]["address"] = None
+        payload["stops"][0]["address"] = None
+        payload["stops"][0]["contact"].pop("name")
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                reverse("intracity_staff_round_trip_create"), payload, format="json"
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        order = RoundTripOrder.objects.get(pk=response.data["round_trip_id"])
+        self.assertEqual(list(order.stops.order_by("sequence").values_list("address", flat=True)), ["", "", ""])
+
 
     @patch("apps.intracity.services.create_package.send_package_booking_sms")
     @patch("apps.intracity.services.create_package.assign_pending_packages_safely")

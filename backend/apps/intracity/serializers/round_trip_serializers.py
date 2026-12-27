@@ -5,11 +5,11 @@ from rest_framework import serializers
 
 class RoundTripLocationInputSerializer(serializers.Serializer):
     area_id = serializers.IntegerField(min_value=1)
-    address = serializers.CharField(max_length=255)
+    address = serializers.CharField(max_length=255, allow_null=True)
 
 
 class RoundTripContactInputSerializer(serializers.Serializer):
-    name = serializers.CharField(max_length=150)
+    name = serializers.CharField(max_length=150, required=False, allow_blank=True, allow_null=True)
     phone = serializers.CharField(max_length=30)
 
 
@@ -67,7 +67,7 @@ class RoundTripCreateSerializer(serializers.Serializer):
 
 
 class StaffRoundTripSenderSerializer(serializers.Serializer):
-    name = serializers.CharField(max_length=150)
+    name = serializers.CharField(max_length=150, required=False, allow_blank=True, allow_null=True)
     phone = serializers.CharField(max_length=30)
 
     def validate_phone(self, value):

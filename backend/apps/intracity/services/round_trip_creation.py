@@ -25,7 +25,7 @@ STOP_ACTIONS = {
 def create_round_trip(*, data, user=None, sender=None, sender_data=None, created_by=None):
     assigned_biker = lock_available_creator_biker(created_by) if created_by else None
     if sender is None and sender_data is not None:
-        sender = resolve_or_create_customer(sender_data["phone"], sender_data["name"])
+        sender = resolve_or_create_customer(sender_data["phone"], sender_data.get("name"))
     if sender is None and user is not None:
         sender = Customer.objects.filter(user=user).first()
     if sender is None:
@@ -41,7 +41,7 @@ def create_round_trip(*, data, user=None, sender=None, sender_data=None, created
     )
     pickup_area = Suburb.objects.get(pk=data["pickup"]["area_id"])
     recipient_area = Suburb.objects.get(pk=recipient_input["area_id"])
-    recipient = resolve_or_create_customer(contact["phone"], contact["name"])
+    recipient = resolve_or_create_customer(contact["phone"], contact.get("name"))
     if not sender.user.is_active or not recipient.user.is_active:
         raise ValidationError({"contact": "Sender or recipient is inactive."})
     collection = data["collection"]
@@ -57,9 +57,9 @@ def create_round_trip(*, data, user=None, sender=None, sender_data=None, created
         order=order, description=data["parcels"][0].get("description") or ""
     )
     for sequence, kind, area, address, contact_customer in (
-        (1, "sender_pickup", pickup_area, data["pickup"]["address"], sender),
-        (2, "recipient", recipient_area, recipient_input["address"], recipient),
-        (3, "sender_return", pickup_area, data["pickup"]["address"], sender),
+        (1, "sender_pickup", pickup_area, data["pickup"].get("address") or "", sender),
+        (2, "recipient", recipient_area, recipient_input.get("address") or "", recipient),
+        (3, "sender_return", pickup_area, data["pickup"].get("address") or "", sender),
     ):
         stop = RoundTripStop.objects.create(order=order, sequence=sequence, kind=kind,
                                             area=area, address=address, contact=contact_customer)

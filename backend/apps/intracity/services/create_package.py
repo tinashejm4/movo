@@ -56,8 +56,8 @@ def create_staff_package(*, creator, data):
     assigned_biker = lock_available_creator_biker(creator)
     sender_data = data["sender"]
     receiver_data = data["recipient"]
-    sender = resolve_or_create_customer(sender_data["phone"], sender_data["name"])
-    receiver = resolve_or_create_customer(receiver_data["phone"], receiver_data["name"])
+    sender = resolve_or_create_customer(sender_data["phone"], sender_data.get("name"))
+    receiver = resolve_or_create_customer(receiver_data["phone"], receiver_data.get("name"))
     if not sender.user.is_active or not receiver.user.is_active:
         raise PackageCreationError("Sender or receiver has been deactivated")
     return create_package_for_customers(
@@ -89,9 +89,9 @@ def create_package_for_customers(
         city=city,
         is_fast_delivery=bool(data.get("is_fast_delivery", False)),
         pickup_area=pickup_area,
-        pickup_address=data.get("pickup_location", ""),
+        pickup_address=data.get("pickup_location") or "",
         dropoff_area=dropoff_area,
-        dropoff_address=data.get("dropoff_location", ""),
+        dropoff_address=data.get("dropoff_location") or "",
         receiver_code=_generate_collection_code(),
         sender_code=_generate_collection_code(),
         comments=data.get("comments"),

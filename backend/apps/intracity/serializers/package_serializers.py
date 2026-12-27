@@ -144,7 +144,7 @@ class PackageCreateSerializer(serializers.Serializer):
 
 
 class StaffCustomerContactSerializer(serializers.Serializer):
-    name = serializers.CharField(max_length=150)
+    name = serializers.CharField(max_length=150, required=False, allow_blank=True, allow_null=True)
     phone = serializers.CharField(max_length=30)
 
     def validate_phone(self, value):
@@ -158,8 +158,8 @@ class StaffCustomerContactSerializer(serializers.Serializer):
 class StaffPackageCreateSerializer(serializers.Serializer):
     sender = StaffCustomerContactSerializer()
     recipient = StaffCustomerContactSerializer()
-    pickup_location = serializers.CharField(max_length=255)
-    dropoff_location = serializers.CharField(max_length=255)
+    pickup_location = serializers.CharField(max_length=255, allow_null=True)
+    dropoff_location = serializers.CharField(max_length=255, allow_null=True)
     pickup_area_id = serializers.IntegerField(min_value=1)
     dropoff_area_id = serializers.IntegerField(min_value=1)
     amount = serializers.DecimalField(
