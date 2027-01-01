@@ -97,15 +97,8 @@ def assign_pending_packages():
         )
 
     assigned_packages = []
-    assigned_at = timezone.now()
     for package, biker in zip(pending_packages, free_bikers):
-        package.biker = biker
-        package.assigned_at = assigned_at
-        package.save(update_fields=["biker", "assigned_at"])
-        PackageStatus.objects.create(package=package, status="Assigned")
-        notify_current_packages_changed(package=package, reason="assigned")
-        queue_package_assignment_notifications(package=package, biker=biker)
-        assigned_packages.append(_assignment_payload(package, biker))
+        assigned_packages.append(assign_package_to_biker(package, biker, publish=False))
 
     unassigned_count = max(
         len(pending_packages) - len(assigned_packages),
@@ -122,6 +115,20 @@ def assign_pending_packages():
         assigned_packages=assigned_packages,
         unassigned_count=unassigned_count,
     )
+
+
+def assign_package_to_biker(package, biker, *, publish=True):
+    """Apply the established package assignment lifecycle to one order."""
+    package.biker = biker
+    package.assigned_at = timezone.now()
+    package.save(update_fields=["biker", "assigned_at"])
+    PackageStatus.objects.create(package=package, status="Assigned")
+    notify_current_packages_changed(package=package, reason="assigned")
+    queue_package_assignment_notifications(package=package, biker=biker)
+    payload = _assignment_payload(package, biker)
+    if publish:
+        transaction.on_commit(lambda: _publish_assignments((payload,)))
+    return payload
 
 def assign_pending_packages_safely():
     """Run automatic dispatch without breaking the package-creation response."""

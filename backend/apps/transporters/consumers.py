@@ -75,6 +75,17 @@ class BikerOrderConsumer(AsyncWebsocketConsumer):
             )
         )
 
+    async def round_trip_assigned(self, event):
+        await self.send(
+            text_data=json.dumps(
+                {
+                    "event": "round_trip_assigned",
+                    "data": event.get("payload", {}),
+                },
+                default=str,
+            )
+        )
+
     async def round_trip_changed(self, event):
         await self.send(
             text_data=json.dumps(

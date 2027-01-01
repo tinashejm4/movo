@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .invoice_owner import ensure_invoice_refund_review
-from .round_trip_notifications import notify_round_trip
+from .round_trip_status import transition_round_trip
 from ..models import RoundTripOrder
 
 
@@ -33,10 +33,9 @@ def expire_uncollected_round_trips(*, today=None):
             now = timezone.now()
             next_status = "Cancelled" if order.is_renewed else "Expired"
             former_biker_id = order.biker.user_id if order.biker_id else None
-            order.status = next_status
             order.biker = None
             order.assigned_at = None
-            update_fields = ["status", "biker", "assigned_at"]
+            update_fields = ["biker", "assigned_at"]
             if next_status == "Expired":
                 order.expired_at = now
                 update_fields.append("expired_at")
@@ -44,18 +43,21 @@ def expire_uncollected_round_trips(*, today=None):
                 order.cancelled_at = now
                 update_fields.append("cancelled_at")
             order.save(update_fields=update_fields)
-            order.assignments.filter(ended_at__isnull=True).update(ended_at=now)
-            if next_status == "Cancelled":
-                ensure_invoice_refund_review(order.invoice)
-            notify_round_trip(
-                order=order,
-                user_ids=[order.sender.user_id, order.recipient.user_id, former_biker_id],
+            transition_round_trip(
+                order=order, status=next_status,
                 event_type=f"round_trip.{next_status.lower()}",
                 title=f"Round trip {next_status.lower()}",
                 body=("The pickup day ended before the parcel was collected. Renew the order to choose a new pickup day."
                       if next_status == "Expired" else
                       "The renewed pickup day ended before the parcel was collected."),
+                comments="Pickup day ended before collection.",
+                extra_update_fields=(),
                 suffix=f"{next_status.lower()}:{now.date().isoformat()}",
+                notify_biker=former_biker_id is not None,
+                notify_biker_user_id=former_biker_id,
             )
+            order.assignments.filter(ended_at__isnull=True).update(ended_at=now)
+            if next_status == "Cancelled":
+                ensure_invoice_refund_review(order.invoice)
             result[next_status.lower()] += 1
     return result

@@ -9,7 +9,14 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from apps.bookkeeping.models import Account, IntracitySale
-from apps.intracity.models import Invoice, Package, PackageStatus
+from apps.intracity.models import (
+    Invoice,
+    Package,
+    PackageStatus,
+    RoundTripAssignment,
+    RoundTripOrder,
+    RoundTripStop,
+)
 from apps.users.models import Biker, City, Customer, Suburb
 
 from .models import BikerDailySession, WeeklyDriverShift
@@ -456,6 +463,118 @@ class ConfirmCashReceivedEndpointTests(APITestCase):
 
         self.assertEqual(pending_response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(in_transit_response.status_code, status.HTTP_200_OK)
+
+    def _create_round_trip(self, active_stop_kind="sender_pickup"):
+        area = Suburb.objects.create(
+            city=self.city, name=f"Round trip area {active_stop_kind}",
+            x_coord=0, y_coord=0,
+        )
+        order = RoundTripOrder.objects.create(
+            sender=self.sender,
+            recipient=self.receiver,
+            city=self.city,
+            biker=self.biker,
+            status="Assigned",
+            cash_amount=Decimal("5.00"),
+            cash_currency="USD",
+        )
+        RoundTripAssignment.objects.create(order=order, biker=self.biker)
+        Invoice.objects.create(
+            round_trip=order,
+            amount=Decimal("18.75"),
+            payment_method="Cash",
+            is_pay_forward=False,
+        )
+        kinds = ["sender_pickup", "recipient", "sender_return"]
+        for sequence, kind in enumerate(kinds, 1):
+            RoundTripStop.objects.create(
+                order=order,
+                sequence=sequence,
+                kind=kind,
+                area=area,
+                address="Stop address",
+                contact=self.sender if kind != "recipient" else self.receiver,
+                completed_at=(timezone.now() if kind != active_stop_kind else None),
+            )
+        return order
+
+    def test_round_trip_cash_receipt_marks_invoice_paid_and_records_sale(self):
+        order = self._create_round_trip()
+
+        response = self.client.post(
+            self.url, {"round_trip_id": order.id}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["round_trip_id"], order.id)
+        self.assertNotIn("package_id", response.data)
+        invoice = Invoice.objects.get(round_trip=order)
+        self.assertTrue(invoice.is_paid)
+        self.assertEqual(invoice.payment_method, "Cash")
+        sale = IntracitySale.objects.get(invoice=invoice)
+        self.assertEqual(sale.amount, 18.75)
+        self.assertEqual(sale.account.owner, self.biker_user)
+
+    def test_round_trip_cash_receipt_is_idempotent(self):
+        order = self._create_round_trip()
+        first = self.client.post(
+            self.url, {"round_trip_id": order.id}, format="json"
+        )
+        second = self.client.post(
+            self.url, {"round_trip_id": order.id}, format="json"
+        )
+
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["sale_id"], second.data["sale_id"])
+        self.assertEqual(
+            IntracitySale.objects.filter(invoice__round_trip=order).count(), 1
+        )
+
+    def test_round_trip_cash_receipt_is_allowed_at_sender_return(self):
+        order = self._create_round_trip(active_stop_kind="sender_return")
+
+        response = self.client.post(
+            self.url, {"round_trip_id": order.id}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(Invoice.objects.get(round_trip=order).is_paid)
+
+    def test_only_assigned_round_trip_driver_can_confirm_cash(self):
+        order = self._create_round_trip()
+        self.client.force_authenticate(user=self.other_biker_user)
+
+        response = self.client.post(
+            self.url, {"round_trip_id": order.id}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(Invoice.objects.get(round_trip=order).is_paid)
+
+    def test_round_trip_cash_receipt_is_limited_to_pickup_or_return(self):
+        order = self._create_round_trip(active_stop_kind="recipient")
+
+        response = self.client.post(
+            self.url, {"round_trip_id": order.id}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(Invoice.objects.get(round_trip=order).is_paid)
+        self.assertFalse(
+            IntracitySale.objects.filter(invoice__round_trip=order).exists()
+        )
+
+    def test_cash_receipt_request_requires_exactly_one_order_id(self):
+        no_id = self.client.post(self.url, {}, format="json")
+        multiple_ids = self.client.post(
+            self.url,
+            {"package_id": self.package.id, "round_trip_id": 999},
+            format="json",
+        )
+
+        self.assertEqual(no_id.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(multiple_ids.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_pickup_requires_explicit_cash_confirmation(self):
         pickup_url = reverse("pickup_package")

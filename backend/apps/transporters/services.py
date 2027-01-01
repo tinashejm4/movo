@@ -5,7 +5,12 @@ from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 
 from apps.bookkeeping.models import Account, IntracitySale
-from apps.intracity.models import Invoice, Package, PackageStatus
+from apps.intracity.models import (
+    Invoice,
+    Package,
+    PackageStatus,
+    RoundTripOrder,
+)
 from logging import getLogger
 logger = getLogger(__name__)
 
@@ -92,6 +97,84 @@ def confirm_cash_received(*, package_id, biker_user):
     return {
         "invoice_id": invoice.id,
         "package_id": package.id,
+        "amount": invoice.amount,
+        "paid_at": invoice.paid_at,
+        "sale_id": sale.id,
+    }
+
+
+@transaction.atomic
+def confirm_round_trip_cash_received(*, round_trip_id, biker_user):
+    """Record a driver's cash payment for the round-trip invoice."""
+    order = (
+        RoundTripOrder.objects.select_for_update(of=("self",))
+        .select_related("biker")
+        .filter(pk=round_trip_id)
+        .first()
+    )
+    if not order:
+        raise CashConfirmationNotFound("Round trip not found")
+    if not order.biker or order.biker.user_id != biker_user.id:
+        raise CashConfirmationForbidden("You are not assigned to this round trip")
+
+    invoice = Invoice.objects.select_for_update().filter(round_trip=order).first()
+    if not invoice:
+        raise CashConfirmationError("Round trip cannot be paid because the invoice is missing")
+
+    sale = IntracitySale.objects.filter(invoice=invoice).first()
+    if invoice.is_paid and invoice.payment_method != "Cash":
+        raise CashConfirmationError("Invoice has already been paid electronically")
+    if invoice.is_paid and sale:
+        return {
+            "invoice_id": invoice.id,
+            "round_trip_id": order.id,
+            "amount": invoice.amount,
+            "paid_at": invoice.paid_at,
+            "sale_id": sale.id,
+        }
+
+    active_assignment = order.assignments.filter(
+        biker=order.biker,
+        biker__user=biker_user,
+        ended_at__isnull=True,
+    ).exists()
+    active_stop = (
+        order.stops.filter(completed_at__isnull=True)
+        .order_by("sequence")
+        .first()
+    )
+    if (
+        order.status not in {"Assigned", "In Transit"}
+        or not active_assignment
+        or active_stop is None
+        or active_stop.kind not in {"sender_pickup", "sender_return"}
+    ):
+        raise CashConfirmationError(
+            "Cash can only be confirmed at the active pickup or return stop"
+        )
+
+    if not sale:
+        account = Account.objects.filter(owner=biker_user).first()
+        if not account:
+            raise CashConfirmationError("Driver cash account not found")
+        sale = IntracitySale.objects.create(
+            account=account,
+            invoice=invoice,
+            amount=float(invoice.amount),
+        )
+
+    if not invoice.is_paid or invoice.payment_method != "Cash":
+        invoice.payment_method = "Cash"
+        invoice.exchange_rate = None
+        invoice.is_paid = True
+        invoice.paid_at = timezone.now()
+        invoice.save(
+            update_fields=["payment_method", "exchange_rate", "is_paid", "paid_at"]
+        )
+
+    return {
+        "invoice_id": invoice.id,
+        "round_trip_id": order.id,
         "amount": invoice.amount,
         "paid_at": invoice.paid_at,
         "sale_id": sale.id,

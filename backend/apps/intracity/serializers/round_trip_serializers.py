@@ -5,11 +5,11 @@ from rest_framework import serializers
 
 class RoundTripLocationInputSerializer(serializers.Serializer):
     area_id = serializers.IntegerField(min_value=1)
-    address = serializers.CharField(max_length=255)
+    address = serializers.CharField(max_length=255, allow_null=True)
 
 
 class RoundTripContactInputSerializer(serializers.Serializer):
-    name = serializers.CharField(max_length=150)
+    name = serializers.CharField(max_length=150, required=False, allow_blank=True, allow_null=True)
     phone = serializers.CharField(max_length=30)
 
 
@@ -66,6 +66,22 @@ class RoundTripCreateSerializer(serializers.Serializer):
         return data
 
 
+class StaffRoundTripSenderSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=150, required=False, allow_blank=True, allow_null=True)
+    phone = serializers.CharField(max_length=30)
+
+    def validate_phone(self, value):
+        from apps.users.utils import is_valid_zimbabwean_number
+
+        if not is_valid_zimbabwean_number(value):
+            raise serializers.ValidationError("Enter a valid Zimbabwean phone number.")
+        return value
+
+
+class StaffRoundTripCreateSerializer(RoundTripCreateSerializer):
+    sender = StaffRoundTripSenderSerializer()
+
+
 class RoundTripVerifySerializer(serializers.Serializer):
     otp = serializers.RegexField(regex=r"^\d{6}$")
     cash_amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.00"), required=False)
@@ -103,6 +119,7 @@ class RoundTripStopOutputSerializer(serializers.Serializer):
     sequence = serializers.IntegerField()
     kind = serializers.CharField()
     area_id = serializers.IntegerField()
+    area_name = serializers.CharField()
     address = serializers.CharField()
     contact_name = serializers.CharField()
     completed_at = serializers.DateTimeField(allow_null=True)
@@ -110,6 +127,12 @@ class RoundTripStopOutputSerializer(serializers.Serializer):
     actions = RoundTripActionOutputSerializer(many=True)
     has_pod = serializers.BooleanField()
     pod_url = serializers.CharField(allow_null=True)
+
+
+class RoundTripStatusHistorySerializer(serializers.Serializer):
+    status = serializers.CharField()
+    comments = serializers.CharField()
+    updated_at = serializers.DateTimeField()
 
 
 class RoundTripErrorSerializer(serializers.Serializer):
@@ -137,7 +160,11 @@ class RoundTripListItemSerializer(serializers.Serializer):
 
 class RoundTripDetailSerializer(RoundTripListItemSerializer):
     sender_id = serializers.IntegerField()
+    sender_name = serializers.CharField()
+    sender_phone = serializers.CharField(allow_null=True)
     recipient_id = serializers.IntegerField()
+    recipient_name = serializers.CharField()
+    recipient_phone = serializers.CharField(allow_null=True)
     city_id = serializers.IntegerField()
     cash_amount = serializers.DecimalField(max_digits=10, decimal_places=2)
     cash_currency = serializers.CharField()
@@ -154,6 +181,7 @@ class RoundTripDetailSerializer(RoundTripListItemSerializer):
     driver_name = serializers.CharField(allow_null=True)
     driver_number = serializers.CharField(allow_null=True)
     stops = RoundTripStopOutputSerializer(many=True)
+    status_history = RoundTripStatusHistorySerializer(many=True)
 
 
 class RoundTripListSerializer(serializers.Serializer):

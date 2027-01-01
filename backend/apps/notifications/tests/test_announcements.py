@@ -5,7 +5,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.notifications.models import Announcement, AnnouncementRead, DeviceToken, NotificationOutbox
+from apps.notifications.models import Announcement, AnnouncementRead, DeviceToken, Notification, NotificationOutbox
 from apps.notifications.services import publish_announcement
 from apps.notifications.tasks import deliver_notification_outbox
 from apps.app_versioning.models import AppRelease
@@ -108,3 +108,38 @@ class AnnouncementApiTests(APITestCase):
         )
         self.client.patch(reverse("admin_app_release_status", args=[no_notes.pk]), {"status": "published"}, format="json")
         self.assertFalse(Announcement.objects.filter(release=no_notes).exists())
+
+    def test_unified_inbox_filters_by_app_and_counts_recurring_announcement_once(self):
+        shared = Announcement.objects.create(title="Promo", message="Save today", audience="both", status="published")
+        Announcement.objects.create(title="Driver only", message="Shift change", audience="driver", status="published")
+        Notification.objects.create(user=self.customer, event_type="announcement.published", title="Promo", body="Save today", payload={"announcement_id": str(shared.pk)})
+        event = Notification.objects.create(user=self.customer, app_target="customer", event_type="package.delivered", title="Delivered", body="Your package arrived", payload={"type": "package.delivered"})
+        shift_event = Notification.objects.create(user=self.customer, app_target="biker", event_type="shift.closed", title="Shift ended", body="Shift has closed", payload={"type": "shift.closed"})
+
+        self.client.force_authenticate(self.customer)
+        inbox_url = reverse("notification_inbox")
+        customer = self.client.get(inbox_url, {"app": "customer", "platform": "android"})
+        self.assertEqual(customer.status_code, status.HTTP_200_OK)
+        self.assertEqual(customer.data["unread_count"], 2)
+        self.assertEqual(sum(row["kind"] == "announcement" for row in customer.data["results"]), 1)
+        self.assertEqual(sum(row["kind"] == "notification" for row in customer.data["results"]), 1)
+
+        driver = self.client.get(inbox_url, {"app": "driver", "platform": "android"})
+        self.assertEqual(driver.data["unread_count"], 3)
+        self.assertEqual({row["title"] for row in driver.data["results"]}, {"Promo", "Driver only", "Shift ended"})
+
+        read_shift = reverse("notification_inbox_read", args=["notification", shift_event.pk])
+        self.client.post(read_shift, {"app": "driver", "platform": "android"}, format="json")
+        driver_after_read = self.client.get(inbox_url, {"app": "driver", "platform": "android"})
+        self.assertEqual(driver_after_read.data["unread_count"], 2)
+
+        read_announcement = reverse("notification_inbox_read", args=["announcement", shared.pk])
+        self.client.post(read_announcement, {"app": "customer", "platform": "android"}, format="json")
+        read_event = reverse("notification_inbox_read", args=["notification", event.pk])
+        self.client.post(read_event, {"app": "customer", "platform": "android"}, format="json")
+        refreshed = self.client.get(inbox_url, {"app": "customer", "platform": "android"})
+        self.assertEqual(refreshed.data["unread_count"], 0)
+
+    def test_unified_inbox_requires_authentication(self):
+        response = self.client.get(reverse("notification_inbox"), {"app": "customer"})
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)

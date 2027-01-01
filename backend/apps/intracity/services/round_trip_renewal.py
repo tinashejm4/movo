@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from ..models import RoundTripOrder
 from .round_trip_dispatch import assign_pending_round_trips_safely
-from .round_trip_notifications import notify_round_trip
+from .round_trip_status import transition_round_trip
 
 
 @transaction.atomic
@@ -22,12 +22,12 @@ def renew_round_trip(*, order_id, user):
 
     order.is_renewed = True
     order.renewed_at = timezone.now()
-    order.status = "Pending"
-    order.save(update_fields=["is_renewed", "renewed_at", "status"])
-    notify_round_trip(
-        order=order, user_ids=[order.sender.user_id, order.recipient.user_id],
+    order.save(update_fields=["is_renewed", "renewed_at"])
+    transition_round_trip(
+        order=order, status="Pending", extra_update_fields=("is_renewed", "renewed_at"),
         event_type="round_trip.renewed", title="Round trip renewed",
         body="The sender renewed the round trip for a new pickup day.",
+        comments="Sender renewed the pickup day.",
         suffix=order.renewed_at.isoformat(),
     )
     transaction.on_commit(assign_pending_round_trips_safely)

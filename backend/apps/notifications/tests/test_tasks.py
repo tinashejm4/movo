@@ -46,6 +46,7 @@ class ShiftNotificationDeliveryTests(TestCase):
         )
         notification = Notification.objects.create(
             user=user,
+            app_target=Notification.AppTarget.BIKER,
             event_type="shift.closing_soon",
             title="Shift ending soon",
             body="Your shift closes at 17:00.",
@@ -64,5 +65,8 @@ class ShiftNotificationDeliveryTests(TestCase):
         firebase_app.assert_called_once_with()
         message = send.call_args.args[0]
         self.assertEqual(message.tokens, ["biker-token"])
+        self.assertEqual(message.data["unread_count"], "1")
+        self.assertEqual(message.android.notification.notification_count, 1)
+        self.assertEqual(message.apns.payload.aps.badge, 1)
         outbox.refresh_from_db()
         self.assertEqual(outbox.status, NotificationOutbox.Status.DELIVERED)

@@ -1,6 +1,8 @@
 import mimetypes
+from datetime import date
 
 from django.db.models import Q
+from django.db import transaction
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -9,6 +11,7 @@ from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.exceptions import ValidationError
 from rest_framework.viewsets import ViewSet
 
 from ..models import RoundTripOrder, RoundTripPOD
@@ -20,9 +23,12 @@ from ..serializers.round_trip_serializers import (
     RoundTripResolveSerializer, RoundTripVerifySerializer,
     RoundTripRenewResponseSerializer, RoundTripCurrentResponseSerializer,
     RoundTripActiveResponseSerializer,
+    StaffRoundTripCreateSerializer,
 )
+from ..permissions import IsBikerOrStaff
 from ..services.round_trip_access import is_round_trip_staff, visible_round_trips
 from ..services.round_trip_creation import create_round_trip
+from ..services.creator_assignment import CreatorDriverUnavailable
 from ..services.round_trip_pod import upload_round_trip_pod
 from ..services.round_trip_presenter import order_payload
 from ..services.round_trip_pricing import calculate_round_trip_price
@@ -41,11 +47,19 @@ class RoundTripPagination(PageNumberPagination):
 def _order_queryset():
     return RoundTripOrder.objects.select_related(
         "sender__user", "recipient__user", "biker__user", "parcel", "invoice",
-    ).prefetch_related("stops__contact__user", "stops__actions", "stops__pod", "cash_events")
+    ).prefetch_related(
+        "stops__contact__user", "stops__actions", "stops__pod", "cash_events",
+        "status_history",
+    )
 
 
 class RoundTripViewSet(ViewSet):
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        if self.action == "staff_create":
+            return [IsBikerOrStaff()]
+        return [permission() for permission in self.permission_classes]
 
     @extend_schema(tags=["intracity/Round Trips"], responses={200: RoundTripCurrentResponseSerializer})
     def current(self, request):
@@ -90,13 +104,53 @@ class RoundTripViewSet(ViewSet):
         return Response(RoundTripDetailSerializer(order_payload(order, user=request.user, detail=True)).data,
                         status=status.HTTP_201_CREATED)
 
+    @extend_schema(tags=["intracity/Round Trips"], request=StaffRoundTripCreateSerializer,
+                   responses={201: RoundTripDetailSerializer})
+    @transaction.atomic
+    def staff_create(self, request):
+        serializer = StaffRoundTripCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        sender_data = data.pop("sender")
+        try:
+            order = create_round_trip(
+                sender_data=sender_data, created_by=request.user, data=data
+            )
+        except CreatorDriverUnavailable:
+            return Response(
+                {"error": "Driver is currently unavailable. Ask staff to create this order for normal dispatch."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        order = get_object_or_404(_order_queryset(), pk=order.pk)
+        return Response(
+            RoundTripDetailSerializer(
+                order_payload(order, user=request.user, detail=True)
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
     @extend_schema(tags=["intracity/Round Trips"],
                    parameters=[OpenApiParameter("search", str, required=False),
+                               OpenApiParameter("start_date", OpenApiTypes.DATE, required=False),
+                               OpenApiParameter("end_date", OpenApiTypes.DATE, required=False),
                                OpenApiParameter("page", int, required=False),
                                OpenApiParameter("page_size", int, required=False)],
                    responses={200: RoundTripListSerializer})
     def list(self, request):
         queryset = _order_queryset().filter(pk__in=visible_round_trips(request.user).values("pk"))
+        start_date = request.query_params.get("start_date")
+        end_date = request.query_params.get("end_date")
+        try:
+            start_day = date.fromisoformat(start_date) if start_date else None
+            end_day = date.fromisoformat(end_date) if end_date else None
+            if start_day and end_day and start_day > end_day:
+                raise ValueError("start_date must not be after end_date")
+            if start_date:
+                queryset = queryset.filter(created_at__date__gte=start_day)
+            if end_date:
+                queryset = queryset.filter(created_at__date__lte=end_day)
+        except (TypeError, ValueError):
+            raise ValidationError({"date_range": "Use valid YYYY-MM-DD start_date and end_date values with start_date <= end_date."})
         search = request.query_params.get("search", "").strip()
         if search:
             queryset = queryset.filter(

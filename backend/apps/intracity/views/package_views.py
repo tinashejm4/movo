@@ -23,6 +23,7 @@ from ..serializers.package_serializers import (
     PackageImageUploadSerializer,
     PackageListSerializer,
     PackageCreateSerializer,
+    StaffPackageCreateSerializer,
     PackagePriceRequestSerializer,
     PackagePriceResponseSerializer,
     SuburbSearchResponseSerializer,
@@ -40,7 +41,10 @@ from ..services.create_package import (
     PackageCreationError,
     PackageCreationNotFound,
     create_package as create_package_service,
+    create_staff_package as create_staff_package_service,
 )
+from ..services.creator_assignment import CreatorDriverUnavailable
+from ..permissions import IsBikerOrStaff
 from ..services.package_pricing import (
     PackagePricingError,
     PackagePricingNotFound,
@@ -139,6 +143,8 @@ class PackageViewSet(ViewSet):
             "package_detail",
         }:
             return [IsAuthenticated()]
+        if self.action == "staff_create_package":
+            return [IsBikerOrStaff()]
         if self.action in {
             "package_price",
             "search_suburb",
@@ -509,6 +515,44 @@ class PackageViewSet(ViewSet):
             self.build_package_payload(
                 package,
                 requester_user_id=request.user.id,
+                invoice=invoice,
+                status_records=status_records,
+            ),
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(
+        tags=["intracity/Packages"],
+        request=StaffPackageCreateSerializer,
+        responses={201: PackageDetailSerializer},
+    )
+    def staff_create_package(self, request):
+        serializer = StaffPackageCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            package, invoice = create_staff_package_service(
+                creator=request.user, data=serializer.validated_data
+            )
+        except PackageCreationNotFound as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_404_NOT_FOUND)
+        except CreatorDriverUnavailable:
+            return Response(
+                {"error": "Driver is currently unavailable. Ask staff to create this order for normal dispatch."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        except PackageCreationError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        package = Package.objects.select_related(
+            "sender__user", "receiver__user", "city", "biker__user"
+        ).get(pk=package.pk)
+        status_records = list(
+            PackageStatus.objects.filter(package=package).order_by("updated_at")
+        )
+        return Response(
+            self.build_package_payload(
+                package,
+                requester_user_id=package.sender.user_id,
                 invoice=invoice,
                 status_records=status_records,
             ),

@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 
 from apps.users.permissions import IsStaff
 
-from .models import Announcement, AnnouncementRead, AnnouncementSchedule, DeviceToken
+from .models import Announcement, AnnouncementRead, AnnouncementSchedule, DeviceToken, Notification
 from .serializers import (
     AnnouncementDraftSerializer,
     AnnouncementScheduleCreateSerializer,
@@ -173,6 +173,84 @@ class AnnouncementReadView(APIView):
         announcement = get_object_or_404(_announcement_scope(request), pk=announcement_id)
         AnnouncementRead.objects.get_or_create(announcement=announcement, user=request.user)
         return Response({"id": announcement.pk, "is_read": True})
+
+
+class NotificationInboxView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        tags=["Notifications"], parameters=ANNOUNCEMENT_QUERY_PARAMETERS,
+        responses={200: inline_serializer(name="NotificationInboxResponse", fields={
+            "results": serializers.ListField(child=inline_serializer(
+                name="NotificationInboxItem",
+                fields={
+                    "kind": serializers.ChoiceField(choices=["announcement", "notification"]),
+                    "id": serializers.IntegerField(),
+                    "title": serializers.CharField(),
+                    "body": serializers.CharField(),
+                    "created_at": serializers.DateTimeField(),
+                    "is_read": serializers.BooleanField(),
+                    "data": serializers.DictField(),
+                },
+            )),
+            "unread_count": serializers.IntegerField(),
+        })},
+        description="Return the authenticated user's unread and read notification inbox for one app. Repeated announcement pushes are represented by one announcement item.",
+    )
+    def get(self, request):
+        announcement_qs = _announcement_scope(request)
+        app = request.query_params["app"]
+        app_target = DeviceToken.App.CUSTOMER if app == "customer" else DeviceToken.App.BIKER
+        events = Notification.objects.filter(
+            user=request.user, app_target=app_target
+        ).exclude(event_type="announcement.published").order_by("-created_at")
+        event_rows = [{
+            "kind": "notification", "id": item.pk, "title": item.title,
+            "body": item.body, "created_at": item.created_at,
+            "is_read": item.read_at is not None, "data": item.payload,
+        } for item in events]
+        announcements = list(announcement_qs)
+        read_ids = set(AnnouncementRead.objects.filter(
+            user=request.user, announcement__in=announcements
+        ).values_list("announcement_id", flat=True))
+        announcement_rows = [{
+            "kind": "announcement", "id": item.pk, "title": item.title,
+            "body": item.message, "created_at": item.published_at or item.created_at,
+            "is_read": item.pk in read_ids,
+            "data": {"announcement_id": item.pk, "audience": item.audience},
+        } for item in announcements]
+        rows = sorted(event_rows + announcement_rows, key=lambda row: row["created_at"], reverse=True)
+        unread_count = sum(not row["is_read"] for row in rows)
+        return Response({"results": rows, "unread_count": unread_count})
+
+
+class NotificationInboxReadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        tags=["Notifications"], parameters=ANNOUNCEMENT_QUERY_PARAMETERS,
+        request=None, responses={200: inline_serializer(name="InboxReadResponse", fields={
+            "id": serializers.IntegerField(), "kind": serializers.CharField(), "is_read": serializers.BooleanField(),
+        })}, description="Mark one announcement or persistent package/shift notification read.",
+    )
+    def post(self, request, kind, item_id):
+        if kind == "announcement":
+            item = get_object_or_404(_announcement_scope(request), pk=item_id)
+            AnnouncementRead.objects.get_or_create(announcement=item, user=request.user)
+        elif kind == "notification":
+            app = request.query_params.get("app")
+            if app not in {"customer", "driver"}:
+                raise ValidationError({"app": "Use customer or driver."})
+            app_target = DeviceToken.App.CUSTOMER if app == "customer" else DeviceToken.App.BIKER
+            item = get_object_or_404(Notification, pk=item_id, user=request.user, app_target=app_target)
+            if item.event_type == "announcement.published":
+                raise ValidationError("Announcement pushes are read through their announcement item.")
+            if item.read_at is None:
+                item.read_at = timezone.now()
+                item.save(update_fields=["read_at"])
+        else:
+            raise ValidationError({"kind": "Use announcement or notification."})
+        return Response({"id": item.pk, "kind": kind, "is_read": True})
 
 
 class AdminAnnouncementListView(APIView):

@@ -35,6 +35,10 @@ class DeviceToken(models.Model):
 class Notification(models.Model):
     """Persistent in-app record; FCM is only one delivery channel."""
 
+    class AppTarget(models.TextChoices):
+        CUSTOMER = "customer", "Customer"
+        BIKER = "biker", "Biker"
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -48,11 +52,15 @@ class Notification(models.Model):
         related_name="notifications",
     )
     event_type = models.CharField(max_length=64)
+    app_target = models.CharField(max_length=20, choices=AppTarget.choices, default=AppTarget.CUSTOMER)
     title = models.CharField(max_length=120)
     body = models.CharField(max_length=255)
     payload = models.JSONField(default=dict)
     read_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "app_target", "read_at"], name="notif_user_app_read_idx")]
 
 
 class NotificationOutbox(models.Model):
@@ -73,6 +81,7 @@ class NotificationOutbox(models.Model):
         choices=Status.choices,
         default=Status.PENDING,
     )
+    delivered_device_token_ids = models.JSONField(default=list, blank=True)
     attempts = models.PositiveSmallIntegerField(default=0)
     last_error = models.TextField(blank=True)
     delivered_at = models.DateTimeField(null=True, blank=True)

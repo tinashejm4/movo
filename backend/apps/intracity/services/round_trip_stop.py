@@ -2,10 +2,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from ..models import (RoundTripAssignment, RoundTripCashEvent,
-                      RoundTripOrder, RoundTripStop,
+                      Invoice, RoundTripOrder, RoundTripStop,
                       RoundTripVerificationAttempt)
 from .round_trip_notifications import notify_round_trip
 from .round_trip_otp import OTP_MAX_FAILURES, check_stop_otp
+from .round_trip_status import refresh_round_trip, transition_round_trip
 
 
 def _active_stop(order):
@@ -33,24 +34,24 @@ def _advance_order(order, stop, assignment, now):
         )
     next_stop = _active_stop(order)
     if next_stop is None:
-        order.status = "Completed"
         order.completed_at = now
-        order.save(update_fields=["status", "completed_at"])
-        assignment.ended_at = now
-        assignment.save(update_fields=["ended_at"])
-        notify_round_trip(
-            order=order, user_ids=[order.sender.user_id, order.recipient.user_id],
+        transition_round_trip(
+            order=order, status="Completed", extra_update_fields=("completed_at",),
             event_type="round_trip.completed", title="Round trip completed",
             body="Delivery and cash return are complete.", suffix=str(stop.pk),
         )
+        assignment.ended_at = now
+        assignment.save(update_fields=["ended_at"])
         from .package_assignment import assign_pending_packages_safely
         transaction.on_commit(assign_pending_packages_safely)
     else:
-        order.status = "In Transit"
-        order.save(update_fields=["status"])
-    if next_stop is not None:
-        from .current_round_trip_updates import notify_current_round_trip_changed
-        notify_current_round_trip_changed(order=order, reason="round_trip.progressed")
+        history = transition_round_trip(
+            order=order, status="In Transit", event_type="round_trip.in_transit",
+            title="Round trip in progress", body="Your round trip has moved to its next stop.",
+            suffix=str(stop.pk),
+        )
+        if history is None:
+            refresh_round_trip(order, reason="round_trip.progressed")
 
 
 @transaction.atomic
@@ -70,6 +71,10 @@ def verify_round_trip_stop(*, order_id, stop_id, user, data):
         return None, "Order is not ready for verification", 409
     if _active_stop(order).pk != stop.pk:
         return None, "Only the active stop can be verified", 409
+    if stop.kind == "sender_return":
+        invoice = Invoice.objects.select_for_update().filter(round_trip=order).first()
+        if invoice is None or not invoice.is_paid:
+            return None, "Invoice must be paid before completing the sender return", 409
     reason = check_stop_otp(stop, data["otp"])
     if reason:
         RoundTripVerificationAttempt.objects.create(
@@ -77,13 +82,12 @@ def verify_round_trip_stop(*, order_id, stop_id, user, data):
             reason=reason,
         )
         if reason == "invalid_code" and stop.otp_failures >= OTP_MAX_FAILURES:
-            order.status = "Exception"
             order.exception_reason = "otp_attempt_limit"
-            order.save(update_fields=["status", "exception_reason"])
-            notify_round_trip(
-                order=order, user_ids=[order.sender.user_id],
+            transition_round_trip(
+                order=order, status="Exception", extra_update_fields=("exception_reason",),
                 event_type="round_trip.exception", title="Round trip needs review",
                 body="Too many incorrect stop code attempts. Staff review is required.",
+                comments="Too many incorrect stop code attempts.",
                 suffix=f"{stop.pk}:otp-lockout",
             )
         return None, reason, 400
@@ -95,33 +99,30 @@ def verify_round_trip_stop(*, order_id, stop_id, user, data):
         currency = data.get("cash_currency")
         if amount is None or currency is None:
             return None, "cash_amount and cash_currency are required", 400
-        expected = order.cash_amount
         if stop.kind == "sender_return":
             collected = order.cash_events.filter(kind="collected").first()
             if collected is None:
                 return None, "Cash collection has not been recorded", 409
-            expected = collected.amount
         RoundTripCashEvent.objects.create(
             order=order, stop=stop, assignment=assignment,
             kind="collected" if stop.kind == "recipient" else "returned",
             amount=amount, currency=currency, recorded_by=user,
         )
-        if amount != expected or currency != order.cash_currency:
+        if currency != order.cash_currency:
             stop.otp_used_at = timezone.now()
             stop.save(update_fields=["otp_used_at"])
-            order.status = "Exception"
             order.exception_reason = "cash_mismatch"
-            order.save(update_fields=["status", "exception_reason"])
+            transition_round_trip(
+                order=order, status="Exception", extra_update_fields=("exception_reason",),
+                event_type="round_trip.exception", title="Round trip needs review",
+                body="A cash amount needs staff review.", comments="Cash amount mismatch.",
+                suffix=f"{stop.pk}:cash",
+            )
             RoundTripVerificationAttempt.objects.create(
                 stop=stop, assignment=assignment, biker=assignment.biker,
                 accepted=False, reason="cash_mismatch",
             )
-            notify_round_trip(
-                order=order, user_ids=[order.sender.user_id],
-                event_type="round_trip.exception", title="Round trip needs review",
-                body="A cash amount needs staff review.", suffix=f"{stop.pk}:cash",
-            )
-            return None, "Cash amount differs from the expected amount; staff review required", 409
+            return None, "Cash currency differs from the expected currency; staff review required", 409
 
     now = timezone.now()
     RoundTripVerificationAttempt.objects.create(

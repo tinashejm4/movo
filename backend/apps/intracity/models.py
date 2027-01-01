@@ -2,6 +2,7 @@ import secrets
 import uuid
 
 from django.db import models
+from django.utils import timezone
 from django.contrib.auth.models import User
 from apps.users.models import Customer, City, Biker, Suburb
 from apps.bookkeeping.models import ExchangeRate
@@ -12,6 +13,10 @@ class Package(models.Model):
     slug = models.SlugField(max_length=250, null=False, blank=False, editable=False)
     sender = models.ForeignKey(
         Customer, on_delete=models.CASCADE, related_name="local_sender"
+    )
+    created_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="created_intracity_packages",
     )
     receiver = models.ForeignKey(
         Customer, on_delete=models.CASCADE, related_name="local_receiver"
@@ -256,6 +261,10 @@ class RoundTripOrder(models.Model):
     )]
     slug = models.SlugField(max_length=32, unique=True, editable=False)
     sender = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="round_trips_sent")
+    created_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="created_intracity_round_trips",
+    )
     recipient = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="round_trips_received")
     city = models.ForeignKey(City, on_delete=models.PROTECT)
     biker = models.ForeignKey(Biker, on_delete=models.SET_NULL, null=True, blank=True)
@@ -283,6 +292,19 @@ class RoundTripOrder(models.Model):
         if not self.slug:
             self.slug = f"rt-{secrets.token_hex(6)}"
         super().save(*args, **kwargs)
+
+
+class RoundTripStatus(models.Model):
+    order = models.ForeignKey(RoundTripOrder, on_delete=models.CASCADE, related_name="status_history")
+    status = models.CharField(max_length=20, choices=RoundTripOrder.STATUS)
+    comments = models.TextField(max_length=500, blank=True)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["updated_at", "pk"]
+
+    def __str__(self):
+        return f"{self.status} - {self.order.slug}"
 
 
 class RoundTripParcel(models.Model):

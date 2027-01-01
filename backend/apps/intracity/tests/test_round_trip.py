@@ -1,7 +1,7 @@
 from io import BytesIO
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from django.contrib.auth.models import User
 from django.contrib.auth.hashers import make_password
@@ -16,14 +16,15 @@ from PIL import Image
 from apps.users.models import Biker, City, Customer, Suburb
 from apps.bookkeeping.models import Account, IntracitySale
 from apps.transporters.models import BikerDailySession
-from apps.notifications.models import Notification
+from apps.notifications.models import Notification, NotificationOutbox
 
 from ..models import (Invoice, Package, PackageStatus, Price, RoundTripAssignment, RoundTripCashEvent, RoundTripOrder,
-                      PaynowPayment, RefundReview, RoundTripPOD, RoundTripResolution,
+                      PaynowPayment, RefundReview, RoundTripPOD,
                       RoundTripVerificationAttempt)
-from ..services.round_trip_dispatch import assign_pending_round_trips
+from ..services.round_trip_dispatch import assign_pending_round_trips, _publish_assignments
 from ..services.round_trip_expiration import expire_uncollected_round_trips
 from ..services.package_assignment import assign_pending_packages, is_biker_busy
+from ..services.round_trip_status import transition_round_trip
 
 TEST_STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
@@ -101,6 +102,7 @@ class RoundTripBackendTests(TestCase):
         self.assertEqual(quote.status_code, 200, quote.data)
         self.assertEqual(Decimal(quote.data["amount"]), Decimal(quote.data["one_way_amount"]) * Decimal("1.5"))
         order = self.create_order()
+        self.assertEqual(list(order.status_history.values_list("status", flat=True)), ["Pending"])
         self.assertEqual(order.invoice.amount, Decimal(quote.data["amount"]))
         self.assertIsNone(order.invoice.package_id)
         self.assertEqual(list(order.stops.values_list("sequence", "kind")), [
@@ -114,6 +116,26 @@ class RoundTripBackendTests(TestCase):
         self.assertEqual(page.data["results"][0]["active_stop"]["kind"], "sender_pickup")
         self.client.force_authenticate(self.stranger)
         self.assertEqual(self.client.get(reverse("intracity_round_trip_detail", kwargs={"pk": order.pk})).status_code, 404)
+
+    def test_list_filters_round_trips_by_created_date(self):
+        order = self.create_order()
+        created_date = timezone.localdate(order.created_at)
+        matching = self.client.get(reverse("intracity_round_trip_collection"), {
+            "start_date": created_date.isoformat(), "end_date": created_date.isoformat(),
+        })
+        self.assertEqual(matching.status_code, 200, matching.data)
+        self.assertEqual(matching.data["count"], 1)
+
+        outside = self.client.get(reverse("intracity_round_trip_collection"), {
+            "start_date": "2000-01-01", "end_date": "2000-01-02",
+        })
+        self.assertEqual(outside.status_code, 200, outside.data)
+        self.assertEqual(outside.data["count"], 0)
+
+        invalid = self.client.get(reverse("intracity_round_trip_collection"), {
+            "start_date": "not-a-date",
+        })
+        self.assertEqual(invalid.status_code, 400)
 
     def test_create_accepts_null_parcel_description(self):
         data = self.request_data()
@@ -207,7 +229,27 @@ class RoundTripBackendTests(TestCase):
         self.client.force_authenticate(self.stranger)
         self.assertEqual(self.client.get(pod_url).status_code, 403)
         self.client.force_authenticate(self.biker_user)
-        self.assertEqual(self.verify(order, sender_return, assignment, cash_amount="25.00", cash_currency="USD").status_code, 200)
+        unpaid_return = self.verify(
+            order,
+            sender_return,
+            assignment,
+            cash_amount="25.00",
+            cash_currency="USD",
+        )
+        self.assertEqual(unpaid_return.status_code, 409)
+        self.assertIn("Invoice must be paid", unpaid_return.data["error"])
+        order.invoice.is_paid = True
+        order.invoice.save(update_fields=["is_paid"])
+        self.assertEqual(
+            self.verify(
+                order,
+                sender_return,
+                assignment,
+                cash_amount="25.00",
+                cash_currency="USD",
+            ).status_code,
+            200,
+        )
         order.refresh_from_db()
         self.assertEqual(order.status, "Completed")
         self.assertEqual(RoundTripCashEvent.objects.filter(order=order).count(), 2)
@@ -231,7 +273,7 @@ class RoundTripBackendTests(TestCase):
         package.refresh_from_db()
         self.assertIsNone(package.biker_id)
 
-    def test_cash_mismatch_staff_resolution_and_cancel_rules(self):
+    def test_cash_overrides_complete_collection_and_return_and_cancel_rules(self):
         order = self.create_order()
         assignment = self.assign(order)
         pickup, recipient, _ = list(order.stops.all())
@@ -253,22 +295,51 @@ class RoundTripBackendTests(TestCase):
             {"upload_id": "88888888-8888-4888-8888-888888888888", "image": image},
             format="multipart",
         ).status_code, 201)
-        mismatch = self.verify(order, recipient, assignment, cash_amount="20.00", cash_currency="USD")
-        self.assertEqual(mismatch.status_code, 409)
-        order.refresh_from_db()
-        self.assertEqual(order.status, "Exception")
-        self.client.force_authenticate(self.staff)
-        with patch("apps.intracity.services.round_trip_otp.secrets.randbelow", return_value=123456):
-            resolved = self.client.post(
-                reverse("intracity_round_trip_resolve", kwargs={"pk": order.pk}),
-                {"outcome": "resume", "reason": "Verified full amount with both parties", "actual_collected": "25.00"},
-                format="json",
-            )
-        self.assertEqual(resolved.status_code, 200, resolved.data)
+        collected = self.verify(
+            order, recipient, assignment, cash_amount="20.00", cash_currency="USD",
+        )
+        self.assertEqual(collected.status_code, 200, collected.data)
+        collected_event = RoundTripCashEvent.objects.get(stop=recipient)
+        self.assertEqual(collected_event.amount, Decimal("20.00"))
         order.refresh_from_db()
         self.assertEqual(order.status, "In Transit")
-        self.assertEqual(RoundTripResolution.objects.get(order=order).reported_amount, Decimal("20.00"))
-        self.assertEqual(RoundTripCashEvent.objects.get(order=order).amount, Decimal("25.00"))
+        self.assertEqual(order.cash_events.get(kind="collected").amount, Decimal("20.00"))
+        order.invoice.is_paid = True
+        order.invoice.save(update_fields=["is_paid"])
+        returned = self.verify(
+            order, order.stops.get(sequence=3), assignment,
+            cash_amount="18.00", cash_currency="USD",
+        )
+        self.assertEqual(returned.status_code, 200, returned.data)
+        self.assertEqual(
+            RoundTripCashEvent.objects.get(order=order, kind="returned").amount,
+            Decimal("18.00"),
+        )
+        order.refresh_from_db()
+        self.assertEqual(order.status, "Completed")
+
+    def test_assigned_driver_can_cancel_only_before_pickup(self):
+        order = self.create_order()
+        self.assign(order)
+        detail_url = reverse("intracity_round_trip_detail", kwargs={"pk": order.pk})
+        self.client.force_authenticate(self.biker_user)
+        self.assertTrue(self.client.get(detail_url).data["can_cancel"])
+        cancel_url = reverse("intracity_round_trip_cancel", kwargs={"pk": order.pk})
+        response = self.client.post(cancel_url, {"reason": "Vehicle issue"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "Cancelled")
+
+        self.client.force_authenticate(self.sender_user)
+        order = self.create_order()
+        assignment = self.assign(order)
+        pickup = order.stops.get(sequence=1)
+        self.assertEqual(self.verify(order, pickup, assignment).status_code, 200)
+        cancel_url = reverse("intracity_round_trip_cancel", kwargs={"pk": order.pk})
+        detail_url = reverse("intracity_round_trip_detail", kwargs={"pk": order.pk})
+        self.assertFalse(self.client.get(detail_url).data["can_cancel"])
+        response = self.client.post(cancel_url, {}, format="json")
+        self.assertEqual(response.status_code, 409, response.data)
 
     def test_round_trip_invoice_details_use_sender_as_payer(self):
         order = self.create_order()
@@ -285,7 +356,7 @@ class RoundTripBackendTests(TestCase):
         with patch("apps.intracity.services.round_trip_dispatch.assign_pending_round_trips_safely"):
             with self.captureOnCommitCallbacks(execute=True) as callbacks:
                 order = self.create_order()
-        self.assertEqual(len(callbacks), 4)  # three SMS sends plus dispatch
+        self.assertEqual(len(callbacks), 5)  # three SMS sends, feed refresh, and dispatch
         self.assertEqual(send_sms.call_count, 3)
         self.assertEqual(send_sms.call_args_list[0].args[0], self.sender_user.username)
         self.assertEqual(send_sms.call_args_list[1].args[0], self.recipient_user.username)
@@ -314,10 +385,64 @@ class RoundTripBackendTests(TestCase):
         self.assertEqual([stop["otp"] for stop in recipient_response.data["stops"]],
                          [None, "234567", None])
         self.assign(order)
+        self.assertEqual(
+            list(order.status_history.values_list("status", flat=True)),
+            ["Pending", "Assigned"],
+        )
         self.client.force_authenticate(self.biker_user)
         biker_response = self.client.get(detail_url)
         self.assertEqual([stop["otp"] for stop in biker_response.data["stops"]],
                          [None, None, None])
+        self.assertEqual(
+            [item["status"] for item in biker_response.data["status_history"]],
+            ["Pending", "Assigned"],
+        )
+
+    def test_status_transition_records_history_and_routes_driver_alert_to_biker_app(self):
+        order = self.create_order()
+        order.biker = self.biker
+        order.save(update_fields=["biker"])
+
+        with patch("apps.intracity.services.round_trip_notifications._enqueue") as enqueue:
+            with patch("apps.intracity.services.current_round_trip_updates._publish_current_round_trip_changed") as publish:
+                with self.captureOnCommitCallbacks(execute=True):
+                    transition_round_trip(
+                        order=order,
+                        status="Assigned",
+                        event_type="round_trip.assigned",
+                        notify_biker=True,
+                    )
+
+        self.assertEqual(list(order.status_history.values_list("status", flat=True)), ["Pending", "Assigned"])
+        self.assertEqual(Notification.objects.filter(event_type="round_trip.assigned").count(), 3)
+        biker_notification = Notification.objects.get(user=self.biker_user, event_type="round_trip.assigned")
+        self.assertEqual(biker_notification.app_target, Notification.AppTarget.BIKER)
+        self.assertEqual(Notification.objects.filter(
+            event_type="round_trip.assigned", app_target=Notification.AppTarget.CUSTOMER,
+        ).count(), 2)
+        self.assertEqual(NotificationOutbox.objects.filter(
+            notification__event_type="round_trip.assigned",
+        ).count(), 3)
+        self.assertEqual(enqueue.call_count, 3)
+        publish.assert_called_once()
+
+        self.assertIsNone(transition_round_trip(order=order, status="Assigned"))
+        self.assertEqual(order.status_history.count(), 2)
+
+    def test_round_trip_assignment_publishes_on_driver_orders_group(self):
+        layer = type("Layer", (), {"group_send": AsyncMock()})()
+        with patch("apps.intracity.services.round_trip_dispatch.get_channel_layer", return_value=layer):
+            _publish_assignments([{
+                "round_trip_id": 91,
+                "slug": "rt-test",
+                "biker_id": self.biker.pk,
+                "active_stop_id": 7,
+            }])
+
+        sent = layer.group_send.await_args_list
+        self.assertEqual([call.args[0] for call in sent], ["round_trip_91", f"biker_orders_{self.biker.pk}"])
+        self.assertEqual(sent[1].args[1]["type"], "round_trip.assigned")
+        self.assertEqual(sent[1].args[1]["payload"]["round_trip_id"], 91)
 
     def test_fixed_code_lockout_requires_staff_resume_without_reissuing(self):
         order = self.create_order()
